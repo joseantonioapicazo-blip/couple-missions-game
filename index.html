@@ -31,17 +31,27 @@
     <div class="stat"><span class="stat-label">Puntos</span><strong id="pointsValue">0</strong></div>
   </div>
   <div id="safeBanner" class="safe-banner" role="status"></div>
-  <div class="theme-row" role="group" aria-label="Tema visual">
-    <button type="button" class="theme-chip" data-theme-btn="vice">🌴 Vice Neón</button>
-    <button type="button" class="theme-chip" data-theme-btn="cyber">🤖 Cyberpunk</button>
-    <button type="button" class="theme-chip" data-theme-btn="blocks">⛏️ Bloques</button>
-    <button type="button" class="theme-chip" data-theme-btn="fantasy">🗡️ Fantasía</button>
+  <div class="hud-quick">
+    <span class="hud-location">📍 LOS SANTOS · NUEVO LEÓN</span>
+    <span class="hud-mode">MODO HISTORIA · PAREJA</span>
   </div>
 </header>
 
 <main>
   <!-- MISIONES -->
   <section id="view-missions" class="view active">
+    <div class="gta-section-head">
+      <div><span class="eyebrow">LOS SANTOS · ACTIVIDAD</span><h2>Centro de operaciones</h2></div>
+      <span class="live-indicator">● EN LÍNEA</span>
+    </div>
+    <div class="gta-welcome">
+      <div class="gta-welcome-copy">
+        <span class="eyebrow">TU HISTORIA · TU EQUIPO</span>
+        <h2>Una ciudad.<br>Dos protagonistas.</h2>
+        <p>Completen encargos, descubran lugares y construyan su propia historia.</p>
+      </div>
+      <div class="gta-welcome-mark">OQ<span>★</span></div>
+    </div>
     <div class="actions">
       <button id="randomMissionBtn" class="btn primary" type="button">🎲 Misión aleatoria</button>
       <button id="newMissionBtn" class="btn" type="button">➕ Crear misión</button>
@@ -102,6 +112,21 @@
 
   <!-- PAREJA / AJUSTES -->
   <section id="view-settings" class="view">
+    <div class="gta-section-head">
+      <div><span class="eyebrow">PERSONALIZACIÓN</span><h2>Preferencias de juego</h2></div>
+      <span class="settings-stamp">AJUSTES</span>
+    </div>
+    <div class="panel theme-settings-panel">
+      <h2>🎮 Interfaz de juego</h2>
+      <p class="muted">Selecciona la experiencia visual. Tu progreso, misiones y cuenta permanecen intactos al cambiarla.</p>
+      <div class="theme-picker" role="group" aria-label="Seleccionar interfaz">
+        <button type="button" class="theme-option" data-theme-btn="vice"><span class="theme-option-art vice-art">V</span><span><strong>GTA · Urban Life</strong><small>Mundo abierto · Urbano</small></span></button>
+        <button type="button" class="theme-option" data-theme-btn="cyber"><span class="theme-option-art cyber-art">N</span><span><strong>Cyberpunk</strong><small>Futurista · Distópico</small></span></button>
+        <button type="button" class="theme-option" data-theme-btn="blocks"><span class="theme-option-art blocks-art">▧</span><span><strong>Minecraft</strong><small>Supervivencia · Pixel</small></span></button>
+        <button type="button" class="theme-option" data-theme-btn="fantasy"><span class="theme-option-art fantasy-art">✦</span><span><strong>Fantasía</strong><small>Aventura · Medieval</small></span></button>
+      </div>
+      <p class="theme-current" id="themeCurrentLabel">INTERFAZ ACTUAL: VICE NEÓN</p>
+    </div>
     <div class="panel" id="accountPanel">
       <h2>☁️ Cuenta y sincronización</h2>
       <div id="signedOutBox">
@@ -171,11 +196,11 @@
   </section>
 </main>
 
-<nav class="tabbar" aria-label="Secciones">
-  <button type="button" class="tab active" data-view="missions">🎯<span>Misiones</span></button>
-  <button type="button" class="tab" data-view="map">🗺️<span>Mapa</span></button>
-  <button type="button" class="tab" data-view="rewards">🏆<span>Premios</span></button>
-  <button type="button" class="tab" data-view="settings">👥<span>Pareja</span></button>
+<nav class="tabbar" aria-label="Navegación principal">
+  <button type="button" class="tab active" data-view="missions"><span class="tab-icon">⌂</span><span>INICIO</span></button>
+  <button type="button" class="tab" data-view="map"><span class="tab-icon">▦</span><span>MAPA</span></button>
+  <button type="button" class="tab" data-view="rewards"><span class="tab-icon">★</span><span>RECOMPENSAS</span></button>
+  <button type="button" class="tab" data-view="settings"><span class="tab-icon">⚙</span><span>AJUSTES</span></button>
 </nav>
 
 <!-- Modal misión -->
