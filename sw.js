@@ -3,7 +3,7 @@
    teléfono podía quedarse con un app.js viejo, incluida la sincronización).
    La caché solo es respaldo sin internet. NO cachea tiles del mapa,
    APIs (Nominatim/OSRM) ni Firebase: eso siempre va a la red. */
-const CACHE = "couple-missions-v4";
+const CACHE = "couple-missions-v5";
 const ASSETS = [
   "./", "./index.html", "./styles.css", "./app.js", "./firebase-config.js",
   "./manifest.webmanifest", "./icons/icon.svg",
