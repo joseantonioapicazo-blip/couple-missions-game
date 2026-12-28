@@ -11,7 +11,18 @@
   los demás campos que la otra app usa en esa colección. La app escucha con
   `onSnapshot`, así un cambio en la PC aparece en el teléfono y viceversa.
   Al primer inicio de sesión, si no hay `juego` en la nube, se sube el
-  progreso local; si ya hay, gana la nube.
+  progreso local. Si hay en ambos lados, gana el estado con `updatedAt`
+  más reciente (cada cambio local sella su hora); el eco de la propia
+  escritura se ignora comparando JSON canónico, y los cambios hechos
+  mientras una escritura viaja no se pierden: se re-empujan.
+- **Robustez (v3):** caché persistente de Firestore (escrituras sin
+  internet se encolan y suben al volver la conexión), reintento en el
+  evento `online`, empuje al ocultar/cerrar la app (`pagehide`), botón
+  “Sincronizar ahora”, indicador en el HUD (Local / Guardando… /
+  Sincronizado / error) y mensajes con el **código de error exacto**
+  (`permission-denied`, `auth/unauthorized-domain`, etc.) para
+  diagnosticar sin adivinar. El service worker v3 es network-first para
+  la app propia, para que el teléfono no se quede con un `app.js` viejo.
 - **Sala compartida (opcional):** en la pestaña *Pareja* se puede activar
   “Compartir con mi pareja usando el código de sala” o unirse con el código
   `AMOR-XXXXXX` de la pareja. El estado compartido vive en
@@ -63,9 +74,18 @@ muestra ese aviso en pantalla si pasa.
   de Firestore admite máximo 1 MiB; si el estado pasa de ~900 KB, la app
   sincroniza todo **sin las fotos** (quedan en el dispositivo) y lo avisa.
   La solución de fondo sería subirlas a Firebase Storage y guardar la URL.
-- **Conflictos:** gana el último cambio completo (estado entero), no hay
-  fusión misión por misión. Para una pareja jugando no debería importar;
-  evita editar en dos dispositivos al mismo segundo.
+- **Conflictos:** gana el estado completo con `updatedAt` más reciente,
+  no hay fusión misión por misión. Para una pareja jugando no debería
+  importar; evita editar en dos dispositivos al mismo segundo. Ojo: si un
+  dispositivo tiene la hora muy desfasada, su `updatedAt` puede ganar o
+  perder injustamente.
+- **Diagnóstico rápido si no sincroniza:** mira el indicador del HUD y el
+  texto en Pareja → Cuenta. `permission-denied` = reglas de Firestore
+  (pega las de arriba). `auth/unauthorized-domain` = falta autorizar
+  `joseantonioapicazo-blip.github.io` en Authentication → Settings.
+  Si dice “Guardado en tu cuenta ✓ HH:MM” en un dispositivo y el otro no
+  lo refleja, recarga el otro (puede traer la versión vieja en caché) y
+  confirma que ambos entraron con la misma cuenta de Google.
 - **Mapa:** Leaflet + tiles de OpenStreetMap, rutas por calles con el OSRM
   público y búsqueda con Nominatim; todo eso requiere internet y no se
   cachea en el service worker (solo se cachea la app).

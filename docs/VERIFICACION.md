@@ -31,3 +31,18 @@ Sin navegador headless disponible en el entorno, la verificación fue:
   GPS, búsqueda Nominatim, ruta OSRM, inicio de sesión con Google en el
   dominio de GitHub Pages, sincronización PC↔teléfono y sala compartida
   (depende de reglas de Firestore; ver `docs/ONLINE.md`).
+
+## Sync robusta + filtro de mapa + diseño v3 (2026-12-28)
+
+- ✅ `node --check` en `app.js`, `sw.js`, `firebase-config.js`.
+- ✅ Pruebas de lógica de sincronización: JSON canónico insensible al orden
+  de claves; gana `updatedAt` más reciente en ambos sentidos; mismo
+  contenido = sin acción; empate con cambios locales = empujar; estado
+  viejo sin `updatedAt` no pisa ediciones locales nuevas.
+- ✅ 78 ids usados desde JS existen en `index.html`; filtros de mapa
+  definidos para los 4 temas (solo `.leaflet-tile-pane`).
+- ✅ Servida localmente: archivos principales responden 200.
+- ⚠️ Pendiente con sesión real ya publicada: entrar con Google en PC y
+  teléfono, editar en uno y ver el cambio en el otro, indicador
+  “Guardado en tu cuenta ✓ HH:MM”, sala compartida y legibilidad del
+  filtro de cada tema sobre el mapa real.

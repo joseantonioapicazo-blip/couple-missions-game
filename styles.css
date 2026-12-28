@@ -139,3 +139,137 @@ dialog h2{margin-top:0}
   z-index:40;background:var(--surface-solid);color:var(--text);border:1px solid var(--accent);
   border-radius:99px;padding:11px 18px;box-shadow:var(--shadow);max-width:92vw;text-align:center}
 @media (min-width:700px){main{padding-top:14px}.cards{grid-template-columns:1fr 1fr}#placeList,#historyList{grid-template-columns:1fr}}
+
+/* ===== Capa de diseño v3: profundidad, juego y mapa por estética ===== */
+:root{--font:"Segoe UI",system-ui,-apple-system,Roboto,sans-serif;
+  --ease:cubic-bezier(.22,.9,.3,1.2)}
+body{background-attachment:fixed}
+::selection{background:var(--accent);color:var(--btn-text)}
+button{-webkit-tap-highlight-color:transparent}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{
+  outline:2px solid var(--accent2);outline-offset:2px}
+
+/* HUD */
+.hud{background:linear-gradient(180deg,var(--bg2) 0%,color-mix(in srgb,var(--bg2) 72%,transparent) 78%,transparent);
+  backdrop-filter:blur(14px) saturate(1.3);-webkit-backdrop-filter:blur(14px) saturate(1.3);
+  border-bottom:1px solid color-mix(in srgb,var(--border) 55%,transparent)}
+h1{font-size:1.5rem;font-weight:800;letter-spacing:.01em;
+  text-shadow:0 2px 14px color-mix(in srgb,var(--accent) 55%,transparent)}
+.subtitle{font-weight:600}
+.sync-badge{display:inline-block;margin-top:6px;font-size:.72rem;font-weight:700;
+  padding:3px 10px;border-radius:99px;border:1px solid var(--border);
+  background:rgba(0,0,0,.28);color:var(--muted);transition:all .3s var(--ease)}
+.sync-badge[data-mode="cloud"]{color:#7ee787;border-color:#7ee787}
+.sync-badge[data-mode="saving"],.sync-badge[data-mode="connecting"]{color:var(--gold);border-color:var(--gold)}
+.sync-badge[data-mode="error"]{color:#ff8a8a;border-color:#ff5a5a}
+.stat{background:linear-gradient(160deg,color-mix(in srgb,var(--surface-solid) 88%,#fff 6%),var(--surface));
+  box-shadow:0 6px 18px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.14)}
+.stat strong{font-size:1.4rem}
+.xpbar{height:12px;box-shadow:inset 0 2px 5px rgba(0,0,0,.5)}
+#xpFill{position:relative;border-radius:99px;transition:width .7s var(--ease);
+  background:linear-gradient(90deg,var(--accent2),var(--accent),var(--gold));
+  background-size:200% 100%;animation:xp-shine 2.6s linear infinite}
+@keyframes xp-shine{to{background-position:200% 0}}
+.safe-banner{box-shadow:0 4px 14px rgba(0,0,0,.22)}
+.theme-chip{transition:all .25s var(--ease);font-weight:600}
+.theme-chip:active{transform:scale(.94)}
+.theme-chip.active{transform:translateY(-1px)}
+
+/* Botones y chips */
+.btn{transition:transform .15s var(--ease),box-shadow .25s,filter .2s;
+  background:linear-gradient(160deg,color-mix(in srgb,var(--surface-solid) 85%,#fff 8%),var(--surface));
+  box-shadow:0 4px 12px rgba(0,0,0,.25)}
+.btn:hover{filter:brightness(1.12)}
+.btn:active{transform:scale(.96)}
+.btn.primary{background:linear-gradient(135deg,var(--accent),color-mix(in srgb,var(--accent) 55%,var(--accent2)));
+  border-color:transparent}
+.chip{transition:all .2s var(--ease);font-weight:600}
+.chip:active{transform:scale(.93)}
+.mode-btn.active{box-shadow:var(--shadow)}
+
+/* Tarjetas */
+.card,.panel{position:relative;
+  background:linear-gradient(165deg,color-mix(in srgb,var(--surface-solid) 90%,#fff 5%),var(--surface));
+  box-shadow:0 10px 26px rgba(0,0,0,.30),inset 0 1px 0 rgba(255,255,255,.12);
+  transition:transform .25s var(--ease),box-shadow .25s}
+.card:active{transform:scale(.99)}
+@media(hover:hover){.card:hover{transform:translateY(-2px);
+  box-shadow:0 16px 34px rgba(0,0,0,.36),inset 0 1px 0 rgba(255,255,255,.16)}}
+.card h3{font-size:1.08rem;line-height:1.3}
+.panel h2{margin-top:0}
+.badge{background:rgba(0,0,0,.25);font-weight:600}
+.evidence{box-shadow:0 6px 18px rgba(0,0,0,.35)}
+
+/* Misiones como cartas de juego con rareza */
+.mission-card{overflow:hidden;padding-top:16px}
+.mission-card::before{content:"";position:absolute;inset:0 0 auto 0;height:5px;
+  background:linear-gradient(90deg,var(--rarity,#9aa0a6),transparent 85%)}
+.mission-card.rarity-common{--rarity:#9aa0a6}
+.mission-card.rarity-rare{--rarity:#38b6ff}
+.mission-card.rarity-epic{--rarity:#b45cff}
+.mission-card.rarity-legendary{--rarity:#ffb300;
+  box-shadow:0 10px 30px rgba(255,179,0,.28),inset 0 1px 0 rgba(255,255,255,.14)}
+.mission-card.status-done{opacity:.78}
+.mission-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+.rarity-tag{font-size:.68rem;font-weight:800;letter-spacing:.14em;text-transform:uppercase;
+  color:var(--rarity,#9aa0a6);border:1px solid var(--rarity,#9aa0a6);
+  padding:2px 9px;border-radius:99px;background:rgba(0,0,0,.3)}
+.mission-points{font-weight:800;color:var(--gold);font-size:1.02rem;
+  text-shadow:0 1px 8px rgba(0,0,0,.4)}
+
+/* Vacíos bonitos */
+.empty{border:1.5px dashed var(--border);border-radius:var(--radius);
+  padding:34px 18px;background:rgba(0,0,0,.16)}
+.empty-icon{display:block;font-size:2.4rem;margin-bottom:8px;filter:drop-shadow(0 4px 10px rgba(0,0,0,.4))}
+.empty strong{font-size:1.05rem}
+.empty p{color:var(--muted);margin:6px 0 0;font-size:.92rem}
+
+/* Formularios */
+.field input,.field select,.field textarea,.search-row input{
+  transition:border-color .2s,box-shadow .2s}
+.field input:focus,.field select:focus,.field textarea:focus,.search-row input:focus{
+  border-color:var(--accent2);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent2) 30%,transparent);outline:none}
+dialog{box-shadow:0 24px 60px rgba(0,0,0,.55)}
+dialog::backdrop{backdrop-filter:blur(4px)}
+
+/* Navegación inferior tipo juego */
+.tabbar{left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom));
+  border:1px solid var(--border);border-radius:22px;padding:6px;
+  background:color-mix(in srgb,var(--surface-solid) 88%,transparent);
+  backdrop-filter:blur(16px) saturate(1.4);-webkit-backdrop-filter:blur(16px) saturate(1.4);
+  box-shadow:0 16px 40px rgba(0,0,0,.45)}
+.tab{border-radius:16px;padding:8px 0 6px;transition:all .25s var(--ease)}
+.tab:active{transform:scale(.92)}
+.tab.active{background:linear-gradient(150deg,var(--accent),color-mix(in srgb,var(--accent) 55%,var(--accent2)));
+  color:var(--btn-text);box-shadow:var(--shadow)}
+body{padding-bottom:calc(104px + env(safe-area-inset-bottom))}
+
+/* Cuenta / sync */
+.sync-status{font-weight:600;line-height:1.45}
+.account-photo{box-shadow:0 4px 14px rgba(0,0,0,.35)}
+#syncNowBtn{margin:4px 0 8px}
+
+/* ===== Mapa: filtro por estética (solo tiles, no pines/controles) ===== */
+.leaflet-tile-pane{transition:filter .7s ease}
+html[data-theme="vice"] .leaflet-tile-pane{
+  filter:saturate(1.75) hue-rotate(-24deg) contrast(1.06) brightness(.9)}
+html[data-theme="cyber"] .leaflet-tile-pane{
+  filter:invert(.92) hue-rotate(185deg) saturate(.65) contrast(1.12) brightness(.92)}
+html[data-theme="blocks"] .leaflet-tile-pane{
+  filter:saturate(1.9) contrast(1.18) brightness(1.04)}
+html[data-theme="blocks"] .leaflet-tile{image-rendering:pixelated}
+html[data-theme="fantasy"] .leaflet-tile-pane{
+  filter:sepia(.48) saturate(1.25) hue-rotate(-10deg) contrast(1.02) brightness(.94)}
+.map-wrap{box-shadow:0 14px 36px rgba(0,0,0,.38)}
+.leaflet-control-zoom a{background:var(--surface-solid)!important;color:var(--text)!important;
+  border-color:var(--border)!important}
+.leaflet-control-attribution{background:rgba(0,0,0,.55)!important;color:#ddd!important;font-size:.62rem}
+.leaflet-control-attribution a{color:var(--accent2)!important}
+.leaflet-popup-content-wrapper{background:var(--surface-solid);color:var(--text);
+  border:1px solid var(--border);border-radius:14px;box-shadow:0 14px 34px rgba(0,0,0,.45)}
+.leaflet-popup-tip{background:var(--surface-solid)}
+.leaflet-popup-content a{color:var(--accent2);font-weight:700}
+
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}
+}

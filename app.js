@@ -19,7 +19,8 @@ const DAY_NAMES = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
 /* ---------- Datos de ejemplo ---------- */
 function seedState() {
   return {
-    version: 1,
+    version: 2,
+    updatedAt: Date.now(),
     profile: {
       me: "Antonio", partner: "Zuri", theme: "vice",
       partnerBirthday: "2027-04-01",
@@ -95,6 +96,7 @@ function normalizeState(state) {
     if (!Array.isArray(s[key])) s[key] = base[key];
   if (!Number.isFinite(s.points)) s.points = 0;
   if (!Number.isFinite(s.xp)) s.xp = 0;
+  s.updatedAt = Number.isFinite(Number(s.updatedAt)) ? Number(s.updatedAt) : 0;
   for (const place of s.places) {
     if (KNOWN_PLACES[place.id]) Object.assign(place, KNOWN_PLACES[place.id]);
     else if (!hasLatLng(place) && Number.isFinite(Number(place.x)) && Number.isFinite(Number(place.y)))
@@ -132,7 +134,11 @@ const Store = {
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state)); }
     catch { toast("⚠️ No se pudo guardar en este dispositivo (¿foto muy grande?)"); }
   },
-  save() { this.saveLocal(); Sync.push(); },
+  save() {
+    this.state.updatedAt = Date.now();
+    this.saveLocal();
+    Sync.push();
+  },
   replace(next) { this.state = normalizeState(next); this.save(); },
   reset() { this.state = seedState(); this.save(); },
 };
@@ -141,20 +147,53 @@ const Store = {
    - Cuenta personal: listas/{uid} campo `juego` (merge; no toca los demás
      campos que usa la otra app de Antonio en esa colección).
    - Sala compartida (opcional): salas/{roomCode} campo `juego`. Si las
-     reglas lo impiden (permission-denied), se avisa y se sigue solo con
-     la cuenta personal.
+     reglas lo impiden (permission-denied), se avisa con el código exacto y
+     se sigue solo con la cuenta personal.
+   - Conflictos: gana el estado con `updatedAt` más reciente. El eco de la
+     propia escritura se detecta con JSON canónico (claves ordenadas), para
+     que la normalización no revierta ediciones locales hechas mientras la
+     escritura viajaba (ese era un bug: la nube siempre pisaba lo local).
    Sin sesión, todo queda en local. */
+
+/* JSON estable: mismas claves -> mismo texto, sin importar el orden. */
+function canonicalJSON(value) {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return "[" + value.map(canonicalJSON).join(",") + "]";
+  return "{" + Object.keys(value).sort()
+    .map((k) => JSON.stringify(k) + ":" + canonicalJSON(value[k])).join(",") + "}";
+}
+/* Decide qué hacer con un estado remoto frente al local.
+   Devuelve "apply" (gana la nube), "push" (gana lo local) o "same". */
+function syncDecision(localState, remoteState, localDirty) {
+  const localJSON = canonicalJSON(normalizeState(JSON.parse(JSON.stringify(localState))));
+  const remoteJSON = canonicalJSON(normalizeState(JSON.parse(JSON.stringify(remoteState))));
+  if (localJSON === remoteJSON) return "same";
+  const localAt = Number(localState?.updatedAt) || 0;
+  const remoteAt = Number(remoteState?.updatedAt) || 0;
+  if (remoteAt > localAt) return "apply";
+  if (localAt > remoteAt) return "push";
+  // Mismo timestamp pero contenido distinto: si hay cambios locales sin
+  // subir, empujarlos; si no, la nube manda para converger.
+  return localDirty ? "push" : "apply";
+}
+
 const Sync = {
-  mode: "local", // local | connecting | cloud | error
+  mode: "local", // local | connecting | saving | cloud | error
   user: null,
-  fb: null, // módulos cargados dinámicamente
+  fb: null,
+  initPromise: null,
   unsubPersonal: null,
   unsubRoom: null,
   pushTimer: null,
-  lastPushedJSON: "",
+  pushing: false,
+  pushQueued: false,
+  dirty: false,          // cambios locales aún no confirmados en la nube
+  lastPushedJSON: "",    // canónico de la última escritura confirmada
+  lastSavedAt: null,
   applyingRemote: false,
   roomEnabled: false,
   roomBlocked: false,
+  roomCodeListening: "",
   statusMsg: "📴 Sin sesión: modo local en este dispositivo.",
 
   prefs() {
@@ -173,10 +212,36 @@ const Sync = {
     if (el) el.textContent = msg;
     const legacy = $("#syncStatus");
     if (legacy) legacy.textContent = msg;
+    const badge = $("#syncBadge");
+    if (badge) {
+      const icons = { local: "📴 Local", connecting: "🔐 Conectando…",
+        saving: "⏳ Guardando…", cloud: "☁️ Sincronizado", error: "⚠️ Sync con error" };
+      badge.textContent = icons[this.mode] || icons.local;
+      badge.dataset.mode = this.mode;
+      badge.title = msg;
+    }
+    const btn = $("#syncNowBtn");
+    if (btn) btn.disabled = !this.user || this.pushing;
+  },
+  savedMsg(extra) {
+    const hora = new Date().toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit" });
+    return "☁️ Guardado en tu cuenta ✓ " + hora + (extra ? " " + extra : "");
+  },
+  errorMsg(context, e) {
+    const code = e?.code || "error-desconocido";
+    let hint = "";
+    if (code === "permission-denied" || code === "firestore/permission-denied")
+      hint = " Las reglas de Firestore no permiten este acceso; revisa docs/ONLINE.md.";
+    else if (code === "auth/unauthorized-domain")
+      hint = " Agrega joseantonioapicazo-blip.github.io en Firebase Console → Authentication → Settings → Authorized domains.";
+    else if (code === "unavailable" || code === "firestore/unavailable" ||
+             code === "auth/network-request-failed")
+      hint = " Parece falta de conexión; se reintentará al volver internet.";
+    return "⚠️ " + context + " (código: " + code + ")." + hint +
+      " Tus datos siguen guardados en este dispositivo.";
   },
   stateForCloud() {
-    const state = Store.state;
-    let json = JSON.stringify(state);
+    let json = JSON.stringify(Store.state);
     let stripped = false;
     if (json.length > 900000) { // límite de documento Firestore: 1 MiB
       const clone = JSON.parse(json);
@@ -185,77 +250,121 @@ const Sync = {
       json = JSON.stringify(clone);
       stripped = true;
     }
-    return { data: JSON.parse(json), json, stripped };
+    const data = JSON.parse(json);
+    return { data, canonical: canonicalJSON(normalizeState(JSON.parse(json))), stripped };
   },
-  async init() {
+  init() {
+    if (this.initPromise) return this.initPromise;
     this.roomEnabled = Boolean(this.prefs().roomEnabled);
     const toggle = $("#roomSyncToggle");
     if (toggle) toggle.checked = this.roomEnabled;
+    window.addEventListener("online", () => {
+      if (this.user && (this.dirty || this.mode === "error")) this.pushNow(true);
+    });
+    window.addEventListener("offline", () => {
+      if (this.user) this.setStatus("📴 Sin internet: los cambios quedan en este dispositivo y se subirán al volver la conexión.", "error");
+    });
+    const flush = () => { if (this.user && this.dirty) this.pushNow(true); };
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") flush();
+    });
+    window.addEventListener("pagehide", flush);
     if (!window.FIREBASE_CONFIG?.apiKey) {
       this.setStatus("📴 Firebase no configurado: modo local.", "local");
-      return;
+      this.initPromise = Promise.resolve(false);
+      return this.initPromise;
     }
-    try {
-      const base = "https://www.gstatic.com/firebasejs/10.12.5/";
-      const [appMod, authMod, dbMod] = await Promise.all([
-        import(base + "firebase-app.js"),
-        import(base + "firebase-auth.js"),
-        import(base + "firebase-firestore.js"),
-      ]);
-      const app = appMod.initializeApp(window.FIREBASE_CONFIG);
-      const auth = authMod.getAuth(app);
-      const db = dbMod.getFirestore(app);
-      this.fb = { appMod, authMod, dbMod, app, auth, db };
-      try { await authMod.getRedirectResult(auth); } catch (e) { this.authError(e); }
-      authMod.onAuthStateChanged(auth, (user) => this.onUser(user));
-    } catch (e) {
-      console.warn("Firebase no cargó", e);
-      this.setStatus("⚠️ No se pudo cargar Firebase (¿sin internet?). Modo local por ahora.", "error");
-    }
-  },
-  authError(e) {
-    const code = e?.code || "";
-    if (code === "auth/unauthorized-domain")
-      this.setStatus("⚠️ Este dominio no está autorizado en Firebase Auth. Agrégalo en la consola de Firebase → Authentication → Settings → Authorized domains. Mientras tanto, modo local.", "error");
-    else if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request")
-      this.setStatus("Inicio de sesión cancelado. Sigues en modo local.", "local");
-    else
-      this.setStatus("⚠️ No se pudo iniciar sesión (" + (code || "error") + "). Sigues en modo local.", "error");
+    this.initPromise = (async () => {
+      try {
+        const base = "https://www.gstatic.com/firebasejs/10.12.5/";
+        const [appMod, authMod, dbMod] = await Promise.all([
+          import(base + "firebase-app.js"),
+          import(base + "firebase-auth.js"),
+          import(base + "firebase-firestore.js"),
+        ]);
+        const app = appMod.initializeApp(window.FIREBASE_CONFIG);
+        const auth = authMod.getAuth(app);
+        try { await authMod.setPersistence(auth, authMod.browserLocalPersistence); } catch {}
+        let db;
+        try {
+          // Caché persistente: las escrituras sin internet se encolan en el
+          // dispositivo y suben solas al volver la conexión.
+          db = dbMod.initializeFirestore(app, {
+            localCache: dbMod.persistentLocalCache({
+              tabManager: dbMod.persistentMultipleTabManager(),
+            }),
+          });
+        } catch { db = dbMod.getFirestore(app); }
+        this.fb = { appMod, authMod, dbMod, app, auth, db };
+        try { await authMod.getRedirectResult(auth); }
+        catch (e) { this.setStatus(this.errorMsg("No se pudo completar el inicio de sesión con Google", e), "error"); }
+        authMod.onAuthStateChanged(auth, (user) => this.onUser(user));
+        return true;
+      } catch (e) {
+        console.warn("Firebase no cargó", e);
+        this.setStatus(this.errorMsg("No se pudo cargar Firebase", e), "error");
+        return false;
+      }
+    })();
+    return this.initPromise;
   },
   async signIn() {
-    if (!this.fb) { toast("Firebase aún no carga; revisa tu conexión."); return; }
-    const { authMod, auth } = this.fb;
-    const provider = new authMod.GoogleAuthProvider();
-    this.setStatus("🔐 Abriendo inicio de sesión con Google…", "connecting");
+    const btn = $("#googleSignInBtn");
+    if (btn) btn.disabled = true;
     try {
-      await authMod.signInWithPopup(auth, provider);
+      const ready = await this.init();
+      if (!ready || !this.fb) { toast("Firebase aún no carga; revisa tu conexión e inténtalo otra vez."); return; }
+      const { authMod, auth } = this.fb;
+      const provider = new authMod.GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: "select_account" });
+      this.setStatus("🔐 Abriendo inicio de sesión con Google…", "connecting");
+      const standalone = window.matchMedia("(display-mode: standalone)").matches ||
+        window.navigator.standalone === true;
+      if (standalone) { // en la PWA instalada el popup suele fallar
+        await authMod.signInWithRedirect(auth, provider);
+        return;
+      }
+      try {
+        await authMod.signInWithPopup(auth, provider);
+      } catch (e) {
+        const code = e?.code || "";
+        if (["auth/popup-blocked", "auth/operation-not-supported-in-this-environment",
+             "auth/web-storage-unsupported", "auth/internal-error"].includes(code)) {
+          this.setStatus("🔐 El popup no funcionó; redirigiendo a Google…", "connecting");
+          await authMod.signInWithRedirect(auth, provider);
+        } else if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
+          this.setStatus("Inicio de sesión cancelado. Sigues en modo local.", "local");
+        } else {
+          this.setStatus(this.errorMsg("No se pudo iniciar sesión con Google", e), "error");
+        }
+      }
     } catch (e) {
-      const code = e?.code || "";
-      if (["auth/popup-blocked", "auth/operation-not-supported-in-this-environment",
-           "auth/web-storage-unsupported"].includes(code)) {
-        try { await authMod.signInWithRedirect(auth, provider); }
-        catch (e2) { this.authError(e2); }
-      } else this.authError(e);
+      this.setStatus(this.errorMsg("No se pudo iniciar sesión con Google", e), "error");
+    } finally {
+      if (btn) btn.disabled = false;
     }
   },
   async signOut() {
     if (!this.fb) return;
+    if (this.dirty) await this.pushNow(true);
     this.stopListeners();
     await this.fb.authMod.signOut(this.fb.auth);
   },
   stopListeners() {
     if (this.unsubPersonal) { this.unsubPersonal(); this.unsubPersonal = null; }
     if (this.unsubRoom) { this.unsubRoom(); this.unsubRoom = null; }
+    this.roomCodeListening = "";
   },
   onUser(user) {
+    const sameUser = Boolean(user && this.user && user.uid === this.user.uid);
     this.user = user;
-    this.stopListeners();
-    this.roomBlocked = false;
+    if (!sameUser) { this.stopListeners(); this.roomBlocked = false; this.lastPushedJSON = ""; }
     renderAccount();
     if (!user) {
       this.setStatus("📴 Sin sesión: modo local en este dispositivo.", "local");
       return;
     }
+    if (sameUser && this.unsubPersonal) return; // ya escuchando; no duplicar
     this.setStatus("☁️ Conectado como " + (user.email || user.displayName || "tu cuenta") + ". Sincronizando…", "connecting");
     this.listenPersonal();
     if (this.roomEnabled) this.listenRoom();
@@ -266,74 +375,101 @@ const Sync = {
   roomRef() {
     return this.fb.dbMod.doc(this.fb.db, "salas", Store.state.profile.roomCode);
   },
+  handleRemote(juego, source) {
+    if (!juego || typeof juego !== "object") return;
+    const decision = syncDecision(Store.state, juego, this.dirty);
+    if (decision === "same") {
+      this.dirty = false;
+      this.lastPushedJSON = canonicalJSON(normalizeState(JSON.parse(JSON.stringify(juego))));
+      this.setStatus(this.savedMsg(source === "room" ? "(sala compartida)" : ""), "cloud");
+      return;
+    }
+    if (decision === "push") { this.pushNow(true); return; }
+    this.applyRemote(juego);
+    this.setStatus("☁️ Sincronizado: se aplicó la versión más reciente de " +
+      (source === "room" ? "la sala compartida." : "tu cuenta."), "cloud");
+  },
   listenPersonal() {
     const { dbMod } = this.fb;
     if (this.unsubPersonal) this.unsubPersonal();
-    let first = true;
     this.unsubPersonal = dbMod.onSnapshot(this.personalRef(), (snap) => {
+      if (snap.metadata.hasPendingWrites) return; // eco de escritura propia en curso
       const juego = snap.exists() ? snap.data()?.juego : null;
-      if (juego && !(this.roomEnabled && !this.roomBlocked)) {
-        // Con sala compartida activa, la sala manda; la cuenta es respaldo.
-        this.applyRemote(juego);
-        this.setStatus("☁️ Sincronizado con tu cuenta de Google (PC y teléfono ven lo mismo).", "cloud");
-      } else if (!juego && first) {
-        // Primer inicio: subir el estado local a la nube.
-        this.pushNow(true);
-        this.setStatus("☁️ Tu progreso local se subió a tu cuenta de Google.", "cloud");
-      }
-      first = false;
+      if (this.roomEnabled && !this.roomBlocked) return; // la sala manda
+      if (!juego) { this.pushNow(true); return; } // primer inicio: subir local
+      this.handleRemote(juego, "personal");
     }, (e) => {
       console.warn("Firestore personal", e);
-      this.setStatus("⚠️ No se pudo sincronizar tu cuenta (" + (e.code || "error") + "). Tus datos siguen guardados en este dispositivo.", "error");
+      this.setStatus(this.errorMsg("No se pudo leer tu cuenta en Firestore (listas/" + this.user.uid + ")", e), "error");
     });
   },
   listenRoom() {
     if (!this.user || this.roomBlocked) return;
+    const code = Store.state.profile.roomCode;
+    if (this.unsubRoom && this.roomCodeListening === code) return;
     const { dbMod } = this.fb;
     if (this.unsubRoom) this.unsubRoom();
-    let first = true;
+    this.roomCodeListening = code;
     this.unsubRoom = dbMod.onSnapshot(this.roomRef(), (snap) => {
+      if (snap.metadata.hasPendingWrites) return;
       const juego = snap.exists() ? snap.data()?.juego : null;
-      if (juego) {
-        this.applyRemote(juego);
-        this.setStatus("💘 Sala compartida activa (" + Store.state.profile.roomCode + "): tú y tu pareja ven lo mismo.", "cloud");
-      } else if (first) {
+      if (!juego) {
+        // Sala nueva: se crea con el estado local solo si este dispositivo
+        // es quien la comparte; quien se une con código ajeno y sala vacía
+        // también la crea (no hay nada que pisar).
         this.pushNow(true);
-        this.setStatus("💘 Sala compartida creada (" + Store.state.profile.roomCode + "). Comparte el código con tu pareja.", "cloud");
+        this.setStatus("💘 Sala compartida lista (" + code + "). Comparte el código con tu pareja.", "cloud");
+        return;
       }
-      first = false;
+      this.handleRemote(juego, "room");
     }, (e) => {
       console.warn("Firestore sala", e);
-      if (e.code === "permission-denied") {
+      this.roomCodeListening = "";
+      if ((e.code || "").includes("permission-denied")) {
         this.roomBlocked = true;
-        this.listenPersonal(); // ahora sí aplicar el estado de la cuenta personal
-        this.setStatus("⚠️ Las reglas de Firebase no permiten la sala compartida (salas/{código}). Sigues sincronizando tu cuenta personal; para la sala hay que ajustar las reglas (ver docs/ONLINE.md).", "cloud");
-        toast("⚠️ Sala compartida bloqueada por reglas de Firebase; tu cuenta sí sincroniza.");
+        this.setStatus(this.errorMsg("Las reglas de Firebase no permiten la sala compartida (salas/" + code + "); tu cuenta personal sí sincroniza", e), "error");
+        toast("⚠️ Sala bloqueada por reglas de Firebase; tu cuenta personal sí sincroniza.");
+        this.listenPersonal();
       } else {
-        this.setStatus("⚠️ Error en la sala compartida (" + (e.code || "error") + "). Tu cuenta personal sigue sincronizando.", "cloud");
+        this.setStatus(this.errorMsg("Error en la sala compartida", e), "error");
       }
     });
   },
   applyRemote(juego) {
-    const json = JSON.stringify(juego);
-    if (json === this.lastPushedJSON || json === JSON.stringify(Store.state)) return;
+    // Conserva fotos locales si la nube las omitió por peso.
+    const localEvidence = new Map();
+    for (const m of Store.state.missions) if (m.evidence) localEvidence.set("m:" + m.id, m.evidence);
+    for (const h of Store.state.history) if (h.evidence) localEvidence.set("h:" + h.id, h.evidence);
+    const next = normalizeState(JSON.parse(JSON.stringify(juego)));
+    for (const m of next.missions) if (!m.evidence && localEvidence.has("m:" + m.id)) m.evidence = localEvidence.get("m:" + m.id);
+    for (const h of next.history) if (!h.evidence && localEvidence.has("h:" + h.id)) h.evidence = localEvidence.get("h:" + h.id);
     this.applyingRemote = true;
-    Store.state = normalizeState(juego);
+    Store.state = next;
     Store.saveLocal();
-    this.lastPushedJSON = JSON.stringify(Store.state);
+    this.dirty = false;
+    this.lastPushedJSON = canonicalJSON(normalizeState(JSON.parse(JSON.stringify(juego))));
     renderAll();
     this.applyingRemote = false;
+    // Si el código de sala cambió con el estado remoto, re-escuchar.
+    if (this.roomEnabled && this.user && !this.roomBlocked &&
+        this.roomCodeListening && this.roomCodeListening !== Store.state.profile.roomCode)
+      this.listenRoom();
   },
   push() {
+    this.dirty = true;
     if (!this.user || !this.fb || this.applyingRemote) return;
+    this.setStatus("⏳ Guardando en tu cuenta…", "saving");
     clearTimeout(this.pushTimer);
-    this.pushTimer = setTimeout(() => this.pushNow(false), 800);
+    this.pushTimer = setTimeout(() => this.pushNow(false), 600);
   },
   async pushNow(force) {
     if (!this.user || !this.fb) return;
-    const { data, json, stripped } = this.stateForCloud();
-    if (!force && json === this.lastPushedJSON) return;
-    this.lastPushedJSON = json;
+    if (this.pushing) { this.pushQueued = true; return; }
+    const { data, canonical, stripped } = this.stateForCloud();
+    if (!force && !this.dirty && canonical === this.lastPushedJSON) return;
+    if (!force && canonical === this.lastPushedJSON) { this.dirty = false; return; }
+    this.pushing = true;
+    this.setStatus("⏳ Guardando en tu cuenta…", "saving");
     const { dbMod } = this.fb;
     const payload = {
       juego: data,
@@ -342,23 +478,39 @@ const Sync = {
     };
     try {
       await dbMod.setDoc(this.personalRef(), payload, { merge: true });
-      if (stripped)
-        this.setStatus("☁️ Sincronizado. Ojo: las fotos de evidencia son muy pesadas para Firestore y no se subieron; quedan en este dispositivo.", "cloud");
+      this.lastPushedJSON = canonical;
+      this.lastSavedAt = Date.now();
+      // ¿Cambió algo mientras escribía? Entonces sigue sucio y se re-empuja.
+      const nowCanonical = this.stateForCloud().canonical;
+      this.dirty = nowCanonical !== canonical;
+      this.setStatus(this.savedMsg(stripped
+        ? "Ojo: las fotos de evidencia pesaban demasiado para Firestore y no se subieron; quedan en este dispositivo." : ""),
+        "cloud");
     } catch (e) {
       console.warn("Firestore push personal", e);
-      this.lastPushedJSON = "";
-      this.setStatus("⚠️ No se pudo subir tu progreso (" + (e.code || "error") + "). Sigue guardado en este dispositivo.", "error");
+      this.dirty = true;
+      this.setStatus(this.errorMsg("No se pudo subir tu progreso a tu cuenta", e), "error");
+      this.pushing = false;
       return;
     }
     if (this.roomEnabled && !this.roomBlocked) {
       try {
         await dbMod.setDoc(this.roomRef(), payload, { merge: true });
+        this.roomCodeListening = Store.state.profile.roomCode;
       } catch (e) {
-        if (e.code === "permission-denied") {
+        if ((e.code || "").includes("permission-denied")) {
           this.roomBlocked = true;
-          this.setStatus("⚠️ Las reglas de Firebase no permiten escribir la sala compartida. Tu cuenta personal sí está sincronizada (ver docs/ONLINE.md para las reglas).", "cloud");
-        } else console.warn("Firestore push sala", e);
+          this.setStatus(this.errorMsg("Tu cuenta se guardó, pero las reglas de Firebase no permiten escribir la sala compartida", e), "error");
+        } else {
+          console.warn("Firestore push sala", e);
+          this.setStatus(this.errorMsg("Tu cuenta se guardó, pero la sala compartida no", e), "error");
+        }
       }
+    }
+    this.pushing = false;
+    if (this.pushQueued || this.dirty) {
+      this.pushQueued = false;
+      this.pushNow(true);
     }
   },
   setRoomEnabled(enabled) {
@@ -371,9 +523,11 @@ const Sync = {
         : "📴 Sin sesión: modo local en este dispositivo.", "local");
       return;
     }
-    if (enabled) { this.listenRoom(); } // si la sala ya tiene estado, se adopta; si no, se crea con el local
+    if (enabled) this.listenRoom();
     else {
       if (this.unsubRoom) { this.unsubRoom(); this.unsubRoom = null; }
+      this.roomCodeListening = "";
+      this.listenPersonal();
       this.setStatus("☁️ Sala compartida desactivada. Solo sincroniza tu cuenta personal.", "cloud");
     }
   },
@@ -489,6 +643,7 @@ function renderHeader(state) {
 }
 
 const STATUS_LABEL = { active: "🎯 Activa", pending: "⏳ Por aprobar", done: "✅ Completada" };
+const RARITY = { 1: ["Común", "common"], 2: ["Rara", "rare"], 3: ["Épica", "epic"], 5: ["Legendaria", "legendary"] };
 function missionCard(state, m) {
   const place = placeById(state, m.placeId);
   const overdue = m.status === "active" && m.deadline && m.deadline < todayISO();
@@ -504,7 +659,9 @@ function missionCard(state, m) {
   if (m.route && m.route.length > 1)
     actions.push(`<button class="btn small" data-act="showroute" data-id="${m.id}">🧭 Ver ruta</button>`);
   actions.push(`<button class="btn small danger" data-act="delete" data-id="${m.id}">🗑️</button>`);
-  return `<article class="card">
+  const [rarityLabel, rarityClass] = RARITY[m.difficulty] || RARITY[1];
+  return `<article class="card mission-card rarity-${rarityClass} status-${m.status}">
+    <div class="mission-top"><span class="rarity-tag">${rarityLabel}</span><span class="mission-points">+${m.points} ⭐</span></div>
     <h3>${esc(m.title)}</h3>
     ${m.desc ? `<p>${esc(m.desc)}</p>` : ""}
     <div class="badges">
@@ -1028,6 +1185,12 @@ function wire() {
 
   /* Cuenta Google / sala compartida */
   $("#googleSignInBtn").addEventListener("click", () => Sync.signIn());
+  $("#syncNowBtn").addEventListener("click", async () => {
+    if (!Sync.user) { toast("Primero entra con Google."); return; }
+    Sync.dirty = true;
+    await Sync.pushNow(true);
+    toast(Sync.mode === "cloud" ? "☁️ Sincronizado." : "⚠️ Revisa el estado de sincronización.");
+  });
   $("#googleSignOutBtn").addEventListener("click", async () => {
     await Sync.signOut();
     toast("👋 Sesión cerrada. Tus datos quedan en este dispositivo.");
@@ -1038,6 +1201,9 @@ function wire() {
     if (!/^AMOR-[A-Z0-9]{6}$/.test(code)) { toast("Código inválido: debe ser AMOR-XXXXXX."); return; }
     Store.state.profile.roomCode = code;
     Store.saveLocal();
+    Sync.roomBlocked = false;
+    if (Sync.unsubRoom) { Sync.unsubRoom(); Sync.unsubRoom = null; }
+    Sync.roomCodeListening = "";
     renderSettings(Store.state);
     $("#roomSyncToggle").checked = true;
     Sync.setRoomEnabled(true);
@@ -1072,8 +1238,12 @@ function wire() {
   $("#newRoomBtn").addEventListener("click", () => {
     Store.state.profile.roomCode = makeRoomCode();
     Store.saveLocal(); renderSettings(Store.state); toast("🔑 Nuevo código de sala.");
-    if (Sync.roomEnabled && Sync.user) { Sync.roomBlocked = false; Sync.listenRoom(); }
-    else Sync.push();
+    if (Sync.roomEnabled && Sync.user) {
+      Sync.roomBlocked = false;
+      if (Sync.unsubRoom) { Sync.unsubRoom(); Sync.unsubRoom = null; }
+      Sync.roomCodeListening = "";
+      Sync.listenRoom();
+    } else Sync.push();
   });
   $("#exportBtn").addEventListener("click", () => {
     const blob = new Blob([JSON.stringify(Store.state, null, 2)], { type: "application/json" });
@@ -1141,8 +1311,16 @@ $("#installBtn").addEventListener("click", async () => {
   $("#installBtn").classList.add("hidden");
 });
 if ("serviceWorker" in navigator) {
+  let reloadingForUpdate = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (reloadingForUpdate) return;
+    reloadingForUpdate = true;
+    window.location.reload(); // llega la versión nueva sin quedarse en la vieja
+  });
   window.addEventListener("load", () =>
-    navigator.serviceWorker.register("sw.js").catch(() => {}));
+    navigator.serviceWorker.register("sw.js")
+      .then((reg) => reg.update())
+      .catch(() => {}));
 }
 
 /* ---------- Inicio ---------- */

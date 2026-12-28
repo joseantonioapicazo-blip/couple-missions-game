@@ -18,6 +18,7 @@
     <div>
       <h1>💘 Couple Missions</h1>
       <p class="subtitle" id="coupleNames">Antonio ♥ Zuri</p>
+      <span id="syncBadge" class="sync-badge" data-mode="local" title="Estado de sincronización">📴 Local</span>
     </div>
     <button id="installBtn" class="btn small ghost hidden" type="button">📲 Instalar</button>
   </div>
@@ -52,7 +53,7 @@
       <button type="button" class="chip" data-filter="all">Todas</button>
     </div>
     <div id="missionList" class="cards"></div>
-    <p id="missionEmpty" class="empty hidden">No hay misiones aquí todavía. Crea una o genera una aleatoria 🎲</p>
+    <div id="missionEmpty" class="empty hidden"><span class="empty-icon">🎯</span><strong>Sin misiones aquí</strong><p>Crea una misión para tu pareja o genera una aleatoria con el dado 🎲</p></div>
   </section>
 
   <!-- MAPA -->
@@ -96,7 +97,7 @@
     <div id="rewardList" class="cards"></div>
     <h2>🏆 Historial</h2>
     <div id="historyList" class="cards"></div>
-    <p id="historyEmpty" class="empty hidden">Todavía no hay misiones completadas ni canjes.</p>
+    <div id="historyEmpty" class="empty hidden"><span class="empty-icon">🏆</span><strong>Historial vacío</strong><p>Completa tu primera misión y aquí quedará el registro.</p></div>
   </section>
 
   <!-- PAREJA / AJUSTES -->
@@ -117,7 +118,8 @@
         </div>
         <button id="googleSignOutBtn" class="btn small" type="button">Salir</button>
       </div>
-      <p class="muted" id="cloudStatus" role="status">📴 Sin sesión: modo local en este dispositivo.</p>
+      <p class="muted sync-status" id="cloudStatus" role="status">📴 Sin sesión: modo local en este dispositivo.</p>
+      <button id="syncNowBtn" class="btn small" type="button" disabled>🔄 Sincronizar ahora</button>
       <label class="check-row"><input id="roomSyncToggle" type="checkbox"> Compartir con mi pareja usando el código de sala</label>
       <div class="search-row">
         <input id="joinRoomInput" type="text" placeholder="Código de tu pareja (AMOR-XXXXXX)" autocomplete="off">
