@@ -15,4 +15,4 @@ globalThis.FIREBASE_CONFIG = {
 // Cloud Messaging → Certificados Web Push → Generar par de claves, y pega
 // aquí la clave pública. Mientras esté vacía, las notificaciones quedan
 // desactivadas (la app funciona igual). Ver docs/NOTIFICACIONES.md.
-globalThis.VAPID_PUBLIC_KEY = "";
+globalThis.VAPID_PUBLIC_KEY = "BOdSdlqwQAoOCx6tq5wfB2NqVlM8mAxiJV9RlSAoZ0xVCpj1siHiSBXY-MT0vrrlaaq9AZxck8x519nD7Al6wjw";
