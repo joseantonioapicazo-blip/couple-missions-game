@@ -789,6 +789,8 @@ function ensureMap() {
                     lng: Math.round(e.latlng.lng * 1e6) / 1e6 };
     if (mapMode === "place") {
       pendingPlacePoint = point;
+      $("#pfLat").value = String(point.lat);
+      $("#pfLng").value = String(point.lng);
       $("#pfName").value = ""; $("#pfNote").value = "";
       $("#placeDialog").showModal();
     } else if (mapMode === "route") {
@@ -1045,25 +1047,33 @@ function wire() {
   $("#newMissionBtn").addEventListener("click", () => openMissionDialog(null));
   $("#missionForm").addEventListener("submit", (e) => {
     e.preventDefault();
-    const state = Store.state;
-    const data = {
-      title: $("#mfTitle").value.trim(), desc: $("#mfDesc").value.trim(),
-      category: $("#mfCategory").value, difficulty: Number($("#mfDifficulty").value),
-      points: Math.max(1, Number($("#mfPoints").value) || 1),
-      budget: Math.max(0, Number($("#mfBudget").value) || 0),
-      deadline: $("#mfDeadline").value, assignee: $("#mfAssignee").value,
-      placeId: $("#mfPlace").value,
-    };
-    const id = $("#mfId").value;
-    if (id) {
-      Object.assign(state.missions.find((m) => m.id === id), data);
-      Store.save(); renderAll(); toast("✏️ Misión actualizada.");
-    } else {
-      addMission(state, data);
-      const block = activeSafeBlock(state);
-      toast(block ? `🎯 Misión creada (ojo: están en horario seguro: ${block.label}).` : "🎯 Misión creada.");
+    try {
+      const state = Store.state;
+      const data = {
+        title: $("#mfTitle").value.trim(), desc: $("#mfDesc").value.trim(),
+        category: $("#mfCategory").value, difficulty: Number($("#mfDifficulty").value),
+        points: Math.max(1, Number($("#mfPoints").value) || 1),
+        budget: Math.max(0, Number($("#mfBudget").value) || 0),
+        deadline: $("#mfDeadline").value, assignee: $("#mfAssignee").value,
+        placeId: $("#mfPlace").value,
+      };
+      if (!data.title) { toast("Escribe un título para la misión."); $("#mfTitle").focus(); return; }
+      const id = $("#mfId").value;
+      if (id) {
+        const existing = state.missions.find((m) => m.id === id);
+        if (!existing) { toast("No se encontró la misión que intentas editar."); return; }
+        Object.assign(existing, data);
+        Store.save(); renderAll(); toast("✏️ Misión actualizada.");
+      } else {
+        addMission(state, data);
+        const block = activeSafeBlock(state);
+        toast(block ? `🎯 Misión creada (ojo: están en horario seguro: ${block.label}).` : "🎯 Misión creada.");
+      }
+      $("#missionDialog").close();
+    } catch (error) {
+      console.error("Error al guardar misión:", error);
+      toast("⚠️ No se pudo guardar la misión. Revisa el almacenamiento del dispositivo.");
     }
-    $("#missionDialog").close();
   });
 
   document.addEventListener("click", (e) => {
@@ -1138,6 +1148,8 @@ function wire() {
       }
       if (searchBtn.dataset.searchSave !== undefined) {
         pendingPlacePoint = point;
+        $("#pfLat").value = String(point.lat);
+        $("#pfLng").value = String(point.lng);
         $("#pfName").value = r.display_name.split(",")[0];
         $("#pfNote").value = "";
         $("#placeDialog").showModal();
@@ -1161,14 +1173,24 @@ function wire() {
   $("#routeMissionSelect").addEventListener("change", () => renderMap(Store.state));
   $("#placeForm").addEventListener("submit", (e) => {
     e.preventDefault();
-    if (!pendingPlacePoint) return;
-    Store.state.places.push({
-      id: uid(), name: $("#pfName").value.trim(), note: $("#pfNote").value.trim(),
-      lat: pendingPlacePoint.lat, lng: pendingPlacePoint.lng, emoji: "💘",
-    });
-    pendingPlacePoint = null;
-    Store.save(); renderAll(); toast("📍 Lugar guardado.");
-    $("#placeDialog").close();
+    try {
+      const name = $("#pfName").value.trim();
+      const lat = Number($("#pfLat").value);
+      const lng = Number($("#pfLng").value);
+      if (!name) { toast("Escribe un nombre para el lugar."); $("#pfName").focus(); return; }
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || $("#pfLat").value === "" || $("#pfLng").value === "") {
+        toast("Primero selecciona un punto en el mapa o guarda un resultado de búsqueda.");
+        return;
+      }
+      Store.state.places.push({ id: uid(), name, note: $("#pfNote").value.trim(), lat, lng, emoji: "💘" });
+      pendingPlacePoint = null;
+      $("#pfLat").value = ""; $("#pfLng").value = "";
+      Store.save(); renderAll(); toast("📍 Lugar guardado correctamente.");
+      $("#placeDialog").close();
+    } catch (error) {
+      console.error("Error al guardar lugar:", error);
+      toast("⚠️ No se pudo guardar el lugar. Revisa el almacenamiento del dispositivo.");
+    }
   });
   $("#undoRouteBtn").addEventListener("click", () => {
     const mission = Store.state.missions.find((m) => m.id === $("#routeMissionSelect").value);
