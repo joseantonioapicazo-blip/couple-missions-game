@@ -273,3 +273,133 @@ html[data-theme="fantasy"] .leaflet-tile-pane{
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important}
 }
+
+
+/* =========================================================
+   OUR QUEST · GTA URBAN LIFE
+   Interfaz independiente: identidad visual urbana y cinematográfica.
+   No utiliza recursos gráficos ni marcas de terceros.
+   ========================================================= */
+html[data-theme="vice"]{
+  --bg:#101411;--bg2:#1a211c;--surface:rgba(255,255,255,.045);--surface-solid:#171d19;
+  --text:#f0eee5;--muted:#a7aea4;--accent:#d6b34a;--accent2:#819b76;--gold:#e8c66a;
+  --border:rgba(214,179,74,.30);--btn-text:#171810;--shadow:0 5px 18px rgba(0,0,0,.32);
+  --radius:5px;--map-bg:#202a22;--map-road:#c9b36a;--map-river:#536f78;--map-hill:#334338;--map-label:#e6dfc6;
+  --pattern:linear-gradient(135deg,rgba(214,179,74,.045),transparent 38%),linear-gradient(180deg,#202820 0%,#101411 58%);
+}
+html[data-theme="vice"] body{background-attachment:fixed}
+html[data-theme="vice"] .hud{
+  padding:calc(13px + env(safe-area-inset-top)) clamp(14px,3vw,34px) 14px;
+  background:linear-gradient(180deg,rgba(12,16,13,.98),rgba(18,24,19,.94));
+  border-bottom:1px solid rgba(214,179,74,.28);backdrop-filter:blur(18px)}
+html[data-theme="vice"] .hud h1{
+  font-size:clamp(1.15rem,2vw,1.55rem);font-weight:900;letter-spacing:.11em;
+  text-transform:uppercase;text-shadow:0 2px 14px rgba(0,0,0,.65)}
+html[data-theme="vice"] .subtitle{letter-spacing:.09em;text-transform:uppercase;font-size:.72rem}
+html[data-theme="vice"] .sync-badge{border-radius:3px;text-transform:uppercase;letter-spacing:.08em;font-size:.63rem}
+html[data-theme="vice"] .hud-stats{max-width:720px;margin-top:14px}
+html[data-theme="vice"] .stat{
+  border-radius:3px;background:linear-gradient(145deg,rgba(255,255,255,.065),rgba(0,0,0,.22));
+  border-color:rgba(255,255,255,.11);box-shadow:inset 0 1px rgba(255,255,255,.05)}
+html[data-theme="vice"] .stat-label{letter-spacing:.16em;font-size:.61rem}
+html[data-theme="vice"] .stat strong{font-weight:900}
+html[data-theme="vice"] .xpbar{border-radius:0;height:7px}
+html[data-theme="vice"] #xpFill{border-radius:0;background:linear-gradient(90deg,#7e956f,#d6b34a);animation:none}
+html[data-theme="vice"] .safe-banner{
+  border-radius:3px;border-color:rgba(214,179,74,.22);background:rgba(214,179,74,.055);
+  font-size:.78rem;letter-spacing:.025em}
+html[data-theme="vice"] main{max-width:1120px;padding:22px clamp(14px,3vw,34px) 36px}
+html[data-theme="vice"] .gta-section-head{
+  display:flex;align-items:center;justify-content:space-between;gap:14px;
+  margin:2px 0 14px;padding-bottom:11px;border-bottom:1px solid rgba(255,255,255,.12)}
+html[data-theme="vice"] .gta-section-head h2{
+  margin:4px 0 0;font-size:clamp(1.15rem,2.4vw,1.65rem);letter-spacing:.015em}
+html[data-theme="vice"] .eyebrow{
+  color:#d6b34a;font-size:.62rem;font-weight:900;letter-spacing:.2em;text-transform:uppercase}
+html[data-theme="vice"] .live-indicator,.settings-stamp{
+  color:#a9bd9e;font-size:.64rem;font-weight:800;letter-spacing:.13em;
+  border:1px solid rgba(129,155,118,.42);padding:6px 9px;border-radius:2px;white-space:nowrap}
+html[data-theme="vice"] .gta-welcome{
+  position:relative;display:flex;align-items:center;justify-content:space-between;gap:20px;
+  min-height:180px;margin:16px 0 18px;padding:clamp(20px,4vw,38px);
+  overflow:hidden;border:1px solid rgba(214,179,74,.35);border-radius:3px;
+  background:linear-gradient(90deg,rgba(9,13,10,.96) 0%,rgba(17,25,19,.86) 58%,rgba(29,38,27,.68) 100%),
+    repeating-linear-gradient(135deg,transparent 0 18px,rgba(255,255,255,.025) 18px 19px);
+  box-shadow:0 18px 42px rgba(0,0,0,.25)}
+html[data-theme="vice"] .gta-welcome:after{
+  content:"";position:absolute;right:9%;top:-65%;width:310px;height:310px;
+  border:1px solid rgba(214,179,74,.15);border-radius:50%;
+  box-shadow:0 0 0 22px rgba(214,179,74,.025),0 0 0 54px rgba(214,179,74,.02)}
+html[data-theme="vice"] .gta-welcome-copy{position:relative;z-index:1;max-width:590px}
+html[data-theme="vice"] .gta-welcome h2{
+  margin:9px 0;font-size:clamp(1.65rem,5vw,3rem);line-height:1.02;
+  font-weight:950;letter-spacing:-.045em;text-transform:uppercase}
+html[data-theme="vice"] .gta-welcome p{max-width:440px;margin:10px 0 0;color:#c1c8bd;font-size:.9rem;line-height:1.55}
+html[data-theme="vice"] .gta-welcome-mark{
+  position:relative;z-index:1;flex:0 0 auto;color:#e0c36e;font-size:clamp(2.5rem,7vw,5.2rem);
+  font-weight:1000;letter-spacing:-.1em;text-shadow:4px 5px 0 rgba(0,0,0,.5);transform:rotate(-8deg)}
+html[data-theme="vice"] .gta-welcome-mark span{font-size:.36em;vertical-align:top;margin-left:7px}
+html[data-theme="vice"] .actions{gap:9px}
+html[data-theme="vice"] .btn{
+  border-radius:3px;border-color:rgba(255,255,255,.14);background:#252d26;
+  box-shadow:0 3px 0 rgba(0,0,0,.35);font-size:.82rem;letter-spacing:.025em}
+html[data-theme="vice"] .btn.primary{
+  background:linear-gradient(180deg,#e0c36e,#b9963e);color:#171810;border-color:#e0c36e;
+  box-shadow:0 3px 0 #78602b}
+html[data-theme="vice"] .btn:active{transform:translateY(2px);box-shadow:none}
+html[data-theme="vice"] .filters{padding:5px 0 10px;border-bottom:1px solid rgba(255,255,255,.09)}
+html[data-theme="vice"] .chip{
+  border-radius:2px;border-color:rgba(255,255,255,.13);font-size:.72rem;
+  text-transform:uppercase;letter-spacing:.07em}
+html[data-theme="vice"] .chip.active{background:#d6b34a;color:#171810}
+html[data-theme="vice"] .cards{gap:11px}
+html[data-theme="vice"] .card,html[data-theme="vice"] .panel{
+  border-radius:3px;border-color:rgba(255,255,255,.12);
+  background:linear-gradient(145deg,rgba(36,46,37,.96),rgba(21,27,22,.98));
+  box-shadow:0 9px 24px rgba(0,0,0,.22)}
+html[data-theme="vice"] .card h3{font-size:1rem;letter-spacing:.015em}
+html[data-theme="vice"] .badge{border-radius:2px;letter-spacing:.04em}
+html[data-theme="vice"] .mission-card::before{height:3px}
+html[data-theme="vice"] .map-wrap{border-radius:3px;border-color:rgba(214,179,74,.35)}
+html[data-theme="vice"] #gameMap{height:min(68dvh,650px)}
+html[data-theme="vice"] .tabbar{
+  left:0;right:0;bottom:0;border:0;border-top:1px solid rgba(214,179,74,.24);
+  border-radius:0;padding:6px 5px calc(6px + env(safe-area-inset-bottom));
+  background:rgba(13,17,14,.97);backdrop-filter:blur(18px)}
+html[data-theme="vice"] .tab{border-radius:2px;color:#8d978d;font-size:1rem;gap:3px}
+html[data-theme="vice"] .tab .tab-icon{font-size:1.15rem;line-height:1}
+html[data-theme="vice"] .tab span:last-child{font-size:.58rem;letter-spacing:.1em;font-weight:800}
+html[data-theme="vice"] .tab.active{background:rgba(214,179,74,.12);color:#e2c36a;box-shadow:inset 0 2px #d6b34a}
+html[data-theme="vice"] .theme-settings-panel{border-color:rgba(214,179,74,.32)}
+.theme-picker{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:14px}
+.theme-option{
+  display:flex;align-items:center;gap:11px;min-width:0;padding:10px;text-align:left;
+  border:1px solid var(--border);border-radius:var(--radius);background:var(--surface-solid);
+  color:var(--text);font:inherit;cursor:pointer;transition:transform .16s,border-color .16s,background .16s}
+.theme-option:active{transform:scale(.98)}
+.theme-option.active{border-color:var(--accent);background:var(--surface);box-shadow:var(--shadow)}
+.theme-option>span:last-child{display:grid;gap:3px}
+.theme-option strong{font-size:.85rem}
+.theme-option small{font-size:.7rem;color:var(--muted)}
+.theme-option-art{
+  width:43px;height:43px;flex:0 0 43px;display:grid;place-items:center;
+  border:1px solid rgba(255,255,255,.18);font-weight:1000;font-size:1.3rem}
+.vice-art{background:linear-gradient(135deg,#29382a,#9b8040);color:#f2d77e}
+.cyber-art{background:linear-gradient(135deg,#15151a,#fcee0a);color:#111}
+.blocks-art{background:linear-gradient(135deg,#315d2b,#86b85b);color:#f4f0d4}
+.fantasy-art{background:linear-gradient(135deg,#173a28,#b39142);color:#f6e4a5}
+.theme-current{margin:14px 0 0;color:var(--accent);font-size:.65rem;font-weight:900;letter-spacing:.15em}
+html[data-theme="vice"] .theme-option{border-radius:3px;background:#1a211c}
+html[data-theme="vice"] .theme-option.active{border-color:#d6b34a;background:#2a3027}
+html[data-theme="vice"] .theme-option-art{border-radius:2px}
+@media(min-width:760px){
+  html[data-theme="vice"] .hud-top,html[data-theme="vice"] .hud-stats,
+  html[data-theme="vice"] #safeBanner,html[data-theme="vice"] .hud-quick{max-width:1120px;margin-left:auto;margin-right:auto}
+  html[data-theme="vice"] #view-missions .cards{grid-template-columns:repeat(2,minmax(0,1fr))}
+  html[data-theme="vice"] #view-settings .theme-picker{grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+@media(max-width:420px){
+  html[data-theme="vice"] .gta-welcome{min-height:155px;padding:19px 16px}
+  html[data-theme="vice"] .gta-welcome-mark{font-size:2.5rem}
+  .theme-picker{grid-template-columns:1fr}
+}
