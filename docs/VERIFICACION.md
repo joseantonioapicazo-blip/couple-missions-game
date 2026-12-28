@@ -46,3 +46,25 @@ Sin navegador headless disponible en el entorno, la verificación fue:
   teléfono, editar en uno y ver el cambio en el otro, indicador
   “Guardado en tu cuenta ✓ HH:MM”, sala compartida y legibilidad del
   filtro de cada tema sobre el mapa real.
+
+## Sin datos personales predefinidos (2026-12-28)
+
+- Estado inicial vacío: 0 puntos/XP, sin misiones, lugares, recompensas ni
+  horarios seguros de ejemplo; estados vacíos en Misiones, Mapa,
+  Recompensas e Historial.
+- Identidad desde la cuenta: nombre/foto/correo de Google; encabezado con
+  los miembros reales de la sala (`members` en Firestore) o
+  “Esperando a tu pareja…” si aún no hay pareja. Asignación de misiones
+  dinámica: yo / pareja / ambos, con nombres reales.
+- Cumpleaños: cada usuario pone el suyo en Ajustes (se guarda en su
+  miembro de la sala; no viaja en el estado compartido); el de la pareja
+  se lee de su miembro. La misión aleatoria de cumpleaños solo usa fechas
+  puestas por los usuarios y se asigna a la otra persona.
+- **Regla de migración:** si el estado guardado es la semilla vieja intacta
+  (perfil de ejemplo + 120 puntos/XP + 3 misiones activas sin evidencia +
+  los 5 lugares semilla + 5 recompensas + historial vacío), se limpia a
+  estado vacío conservando tema y código de sala. Si el usuario ya tocó
+  algo, no se borra progreso: solo se quitan nombre/cumpleaños si siguen
+  siendo exactamente los de la semilla, y las asignaciones viejas por
+  nombre se mapean a `me`/`partner` (otros nombres heredados se conservan
+  como etiqueta propia del usuario).

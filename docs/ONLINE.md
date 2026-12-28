@@ -4,7 +4,7 @@
 
 - **Inicio de sesión con Google** (Firebase Auth, `signInWithPopup` con
   respaldo `signInWithRedirect` si el popup está bloqueado), reutilizando el
-  proyecto Firebase que ya existía para la otra app de Antonio
+  proyecto Firebase que ya existía para la otra app
   (`firebase-config.js`, configuración web pública).
 - **Cuenta personal (PC + teléfono):** el estado del juego se guarda en
   Firestore en `listas/{uid}`, campo `juego`, con `merge: true` para no tocar
@@ -64,7 +64,7 @@ endurecerlas a lo de arriba es lo recomendable.
 Firebase Auth solo acepta inicios de sesión desde dominios autorizados
 (Consola → Authentication → Settings → Authorized domains).
 `joseantonioapicazo-blip.github.io` probablemente ya está autorizado porque
-la otra app de Antonio usa Google Sign-In desde GitHub Pages; si al entrar
+la otra app usa Google Sign-In desde GitHub Pages; si al entrar
 sale `auth/unauthorized-domain`, hay que agregar ese dominio ahí. La app
 muestra ese aviso en pantalla si pasa.
 

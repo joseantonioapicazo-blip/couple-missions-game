@@ -17,7 +17,7 @@
   <div class="hud-top">
     <div>
       <h1>💘 Couple Missions</h1>
-      <p class="subtitle" id="coupleNames">Antonio ♥ Zuri</p>
+      <p class="subtitle" id="coupleNames">Tu nombre ♥ Esperando a tu pareja…</p>
       <span id="syncBadge" class="sync-badge" data-mode="local" title="Estado de sincronización">📴 Local</span>
     </div>
     <button id="installBtn" class="btn small ghost hidden" type="button">📲 Instalar</button>
@@ -101,6 +101,7 @@
     </div>
     <h2>📍 Lugares de la pareja</h2>
     <div id="placeList" class="cards"></div>
+    <div id="placeEmpty" class="empty hidden"><span class="empty-icon">📍</span><strong>Sin lugares todavía</strong><p>Busca un lugar o toca el mapa en modo “Agregar lugar” para guardar el primero.</p></div>
   </section>
 
   <!-- RECOMPENSAS -->
@@ -114,6 +115,7 @@
       <button id="newRewardBtn" class="btn" type="button">➕ Nueva recompensa</button>
     </div>
     <div id="rewardList" class="cards"></div>
+    <div id="rewardEmpty" class="empty hidden"><span class="empty-icon">🎁</span><strong>Sin recompensas todavía</strong><p>Crea la primera recompensa que podrán canjear con sus puntos.</p></div>
     <h2>🏆 Historial</h2>
     <div id="historyList" class="cards"></div>
     <div id="historyEmpty" class="empty hidden"><span class="empty-icon">🏆</span><strong>Historial vacío</strong><p>Completa tu primera misión y aquí quedará el registro.</p></div>
@@ -168,9 +170,11 @@
 
     <div class="panel">
       <h2>👥 Pareja y sala</h2>
-      <label class="field">Tu nombre <input id="meName" type="text" autocomplete="name"></label>
-      <label class="field">Nombre de tu pareja <input id="partnerName" type="text"></label>
-      <label class="field">Cumpleaños de tu pareja <input id="partnerBirthday" type="date"></label>
+      <p class="muted">Los nombres y la foto salen de las cuentas de Google que entren a la sala. Sin pareja en la sala, la app espera sin inventar nombres.</p>
+      <label class="field">Tu nombre (de tu cuenta) <input id="meName" type="text" readonly placeholder="Entra con Google"></label>
+      <label class="field">Tu cumpleaños <input id="myBirthday" type="date"></label>
+      <label class="field">Nombre de tu pareja (de su cuenta) <input id="partnerName" type="text" readonly placeholder="Esperando a tu pareja…"></label>
+      <label class="field">Cumpleaños de tu pareja <input id="partnerBirthday" type="date" readonly></label>
       <p class="muted">Código de sala (compártelo con tu pareja para jugar en la misma sala):</p>
       <div class="room-row">
         <code id="roomCode">—</code>
@@ -204,7 +208,7 @@
 
     <div class="panel">
       <h2>⚙️ Datos</h2>
-      <button id="resetBtn" class="btn danger" type="button">Restablecer datos de ejemplo</button>
+      <button id="resetBtn" class="btn danger" type="button">Restablecer y empezar de cero</button>
     </div>
   </section>
 </main>
@@ -221,7 +225,7 @@
   <form id="missionForm">
     <h2 id="missionDialogTitle">Nueva misión</h2>
     <input type="hidden" id="mfId">
-    <label class="field">Título <input id="mfTitle" type="text" required placeholder="Ej. Llevarle glorias"></label>
+    <label class="field">Título <input id="mfTitle" type="text" required placeholder="Ej. Llevarle su dulce favorito"></label>
     <label class="field">Descripción <textarea id="mfDesc" rows="3" placeholder="Detalles de la misión…"></textarea></label>
     <div class="row2">
       <label class="field">Categoría

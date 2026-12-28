@@ -5,7 +5,7 @@
    2) Firebase Cloud Messaging en segundo plano (SDK compat): muestra la
       notificación cuando la app está cerrada y al tocarla abre/enfoca la app.
       Si el CDN de Firebase no carga, el SW sigue funcionando como caché. */
-const CACHE = "couple-missions-v7";
+const CACHE = "couple-missions-v8";
 const ASSETS = [
   "./", "./index.html", "./styles.css", "./app.js", "./firebase-config.js",
   "./manifest.webmanifest", "./icons/icon.svg",

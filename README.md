@@ -45,8 +45,9 @@ con foto, horario seguro y misiones aleatorias. En español, pensada para teléf
 - 📲 **Instalable** como app (manifest + service worker): abre sin internet
   después de la primera carga.
 
-Trae datos de ejemplo (misiones, lugares en Monterrey/Guadalupe, recompensas,
-horario de trabajo) que se pueden editar o borrar.
+Empieza vacío, sin datos personales predefinidos: nombres y foto salen de
+las cuentas de Google que entren a la sala, y cada quien pone su cumpleaños
+en Ajustes.
 
 ## Cómo probarla
 

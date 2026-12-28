@@ -2,8 +2,8 @@
 /* Couple Missions — PWA de misiones para pareja.
    Mapa real: Leaflet + OpenStreetMap (+ OSRM para rutas por calles y
    Nominatim para buscar lugares). Cuenta/sincronización: Firebase Auth
-   (Google) + Firestore, reutilizando el proyecto Firebase existente de
-   Antonio (ver firebase-config.js y docs/ONLINE.md). Sin sesión, todo
+   (Google) + Firestore, reutilizando el proyecto Firebase existente
+   (ver firebase-config.js y docs/ONLINE.md). Sin sesión, todo
    funciona en local con localStorage. */
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -25,51 +25,61 @@ const CLIENT_ID = (() => {
   } catch { return uid() + uid(); }
 })();
 
-/* ---------- Datos de ejemplo ---------- */
+
+/* ---------- Identidad desde la cuenta / miembros de la sala ---------- */
+function firstName(full) {
+  const clean = String(full || "").trim();
+  return clean ? clean.split(/\s+/)[0] : "";
+}
+function roomMembers() {
+  return (typeof Sync !== "undefined" && Sync.members) || {};
+}
+function myMember() {
+  const user = (typeof Sync !== "undefined" && Sync.user) || null;
+  return user ? (roomMembers()[user.uid] || null) : null;
+}
+function partnerMember() {
+  const user = (typeof Sync !== "undefined" && Sync.user) || null;
+  const entries = Object.entries(roomMembers())
+    .filter(([uid]) => !user || uid !== user.uid)
+    .sort((a, b) => (Number(a[1]?.joinedAt) || 0) - (Number(b[1]?.joinedAt) || 0));
+  return entries.length ? { uid: entries[0][0], ...entries[0][1] } : null;
+}
+function myName() {
+  const user = (typeof Sync !== "undefined" && Sync.user) || null;
+  return firstName(user?.displayName || myMember()?.name ||
+    (user?.email ? user.email.split("@")[0] : "")) || "Tu nombre";
+}
+function partnerName() {
+  return firstName(partnerMember()?.name) || "";
+}
+function myBirthday() {
+  return Store.state?.profile?.myBirthday || myMember()?.birthday || "";
+}
+function partnerBirthday() {
+  return partnerMember()?.birthday || Store.state?.profile?.partnerBirthday || "";
+}
+
+/* ---------- Estado inicial genérico (sin datos personales) ---------- */
 function seedState() {
   return {
-    version: 2,
+    version: 3,
     updatedAt: Date.now(),
     profile: {
-      me: "Antonio", partner: "Zuri", theme: "vice",
-      partnerBirthday: "2027-04-01",
+      theme: "vice",
+      myBirthday: "",
+      partnerBirthday: "",
       roomCode: makeRoomCode(),
     },
-    points: 120, xp: 120,
-    missions: [
-      { id: uid(), title: "Llevarle sus glorias favoritas", desc: "Sorpréndela con glorias de dulce de leche, sin que lo pida.",
-        category: "Detalle", difficulty: 1, points: 40, budget: 80, deadline: plusDays(3),
-        assignee: "me", status: "active", source: "manual", placeId: "", route: [], evidence: "", createdAt: Date.now() },
-      { id: uid(), title: "Foto espontánea en el Paseo Santa Lucía", desc: "Caminen por el canal y tómense una foto juntos sin posar demasiado.",
-        category: "Foto", difficulty: 1, points: 50, budget: 0, deadline: plusDays(6),
-        assignee: "partner", status: "active", source: "manual", placeId: "place-santalucia",
-        route: [{ lat: 25.6694, lng: -100.3096 }, { lat: 25.6725, lng: -100.2970 }, { lat: 25.6768, lng: -100.2855 }], evidence: "", createdAt: Date.now() },
-      { id: uid(), title: "Chocolates sorpresa", desc: "Cómprale chocolates y déjalos donde los encuentre al despertar.",
-        category: "Compras", difficulty: 1, points: 45, budget: 150, deadline: plusDays(4),
-        assignee: "me", status: "active", source: "random", placeId: "", route: [], evidence: "", createdAt: Date.now() },
-    ],
-    places: [
-      { id: "place-fundidora", name: "Parque Fundidora", note: "Paseo y fotos", lat: 25.6785, lng: -100.2837, emoji: "🏭" },
-      { id: "place-santalucia", name: "Paseo Santa Lucía", note: "Caminar junto al canal", lat: 25.6725, lng: -100.2970, emoji: "🚤" },
-      { id: "place-macroplaza", name: "Macroplaza", note: "Centro de Monterrey", lat: 25.6694, lng: -100.3096, emoji: "🏛️" },
-      { id: "place-barrio", name: "Barrio Antiguo", note: "Cafés y callejones", lat: 25.6648, lng: -100.3068, emoji: "☕" },
-      { id: "place-tolteca", name: "Tolteca, Guadalupe", note: "Cerca de casa", lat: 25.6675, lng: -100.2386, emoji: "🏠" },
-    ],
-    rewards: [
-      { id: uid(), title: "🎬 Noche de película elegida por ti", cost: 150 },
-      { id: uid(), title: "🍦 Helado para los dos", cost: 100 },
-      { id: uid(), title: "💆 Masaje de 20 minutos", cost: 250 },
-      { id: uid(), title: "🍽️ Cena sorpresa (la elige quien canjea)", cost: 500 },
-      { id: uid(), title: "🧺 Día de picnic completo", cost: 800 },
-    ],
+    points: 0, xp: 0,
+    missions: [],
+    places: [],
+    rewards: [],
     history: [],
     lastEvent: null,
     updatedBy: "",
     updatedByUid: "",
-    safeBlocks: [
-      { id: uid(), label: "Trabajo", days: [1, 2, 3, 4, 5, 6], start: "07:00", end: "15:00" },
-      { id: uid(), label: "Dormir", days: [0, 1, 2, 3, 4, 5, 6], start: "23:30", end: "06:30" },
-    ],
+    safeBlocks: [],
   };
 }
 function makeRoomCode() {
@@ -100,10 +110,77 @@ function hasLatLng(pt) {
     pt.lat !== null && pt.lng !== null && pt.lat !== "" && pt.lng !== "";
 }
 const SEED_ROUTE_XY = JSON.stringify([{ x: 42, y: 40 }, { x: 52, y: 44 }, { x: 63, y: 42 }]);
+
+/* Migración v3: la semilla vieja traía nombres/cumpleaños/progreso de
+   ejemplo. Se detecta por huellas (hash) sin reintroducir esos datos en
+   el código. Regla:
+   - Semilla intacta (perfil de ejemplo + 120/120 + 3 misiones activas sin
+     evidencia + los 5 lugares semilla + 5 recompensas + historial vacío):
+     se limpia a estado vacío, conservando tema y código de sala.
+   - Estado ya tocado por el usuario: NO se borra progreso; solo se quitan
+     el nombre/cumpleaños si siguen siendo exactamente los de la semilla, y
+     asignaciones viejas por nombre se mapean a "me"/"partner". */
+const LEGACY_SEED_HASHES = { me: 334406617, partner: 2088573457 };
+function legacyHash(value) {
+  let h = 5381;
+  for (const ch of String(value || "").trim().toLowerCase())
+    h = (((h << 5) + h) ^ ch.charCodeAt(0)) >>> 0;
+  return h;
+}
+function isLegacySeedProfile(profile) {
+  return legacyHash(profile?.me) === LEGACY_SEED_HASHES.me &&
+         legacyHash(profile?.partner) === LEGACY_SEED_HASHES.partner;
+}
+function isUntouchedLegacySeed(state) {
+  if (!state || typeof state !== "object" || Number(state.version) >= 3) return false;
+  const seedPlaceIds = ["place-fundidora", "place-santalucia", "place-macroplaza",
+                        "place-barrio", "place-tolteca"];
+  return isLegacySeedProfile(state.profile) &&
+    state.profile.partnerBirthday === "2027-04-01" &&
+    state.points === 120 && state.xp === 120 &&
+    Array.isArray(state.missions) && state.missions.length === 3 &&
+    state.missions.every((m) => m.status === "active" && !m.evidence) &&
+    Array.isArray(state.places) && state.places.length === 5 &&
+    seedPlaceIds.every((id) => state.places.some((pl) => pl.id === id)) &&
+    Array.isArray(state.rewards) && state.rewards.length === 5 &&
+    Array.isArray(state.history) && state.history.length === 0;
+}
+function migrateLegacyState(state) {
+  if (!state || typeof state !== "object") return state;
+  if (isUntouchedLegacySeed(state)) {
+    const clean = seedState();
+    clean.profile.theme = state.profile.theme || clean.profile.theme;
+    clean.profile.roomCode = state.profile.roomCode || clean.profile.roomCode;
+    clean.updatedAt = Number(state.updatedAt) || clean.updatedAt;
+    return clean;
+  }
+  const profile = state.profile || {};
+  const seedProfile = isLegacySeedProfile(profile);
+  if (Array.isArray(state.missions)) {
+    for (const m of state.missions) {
+      const h = legacyHash(m.assignee);
+      if (h === LEGACY_SEED_HASHES.me) m.assignee = "me";
+      else if (h === LEGACY_SEED_HASHES.partner) m.assignee = "partner";
+      else if (profile.me && m.assignee === profile.me) m.assignee = "me";
+      else if (profile.partner && m.assignee === profile.partner) m.assignee = "partner";
+    }
+  }
+  if (seedProfile) {
+    delete profile.me;
+    delete profile.partner;
+    if (profile.partnerBirthday === "2027-04-01") profile.partnerBirthday = "";
+  }
+  state.profile = profile;
+  state.version = 3;
+  return state;
+}
 function normalizeState(state) {
+  state = migrateLegacyState(state);
   const base = seedState();
   const s = (state && typeof state === "object") ? state : base;
   s.profile = Object.assign({}, base.profile, s.profile || {});
+  if (typeof s.profile.myBirthday !== "string") s.profile.myBirthday = "";
+  if (typeof s.profile.partnerBirthday !== "string") s.profile.partnerBirthday = "";
   for (const key of ["missions", "places", "rewards", "history", "safeBlocks"])
     if (!Array.isArray(s[key])) s[key] = base[key];
   if (!Number.isFinite(s.points)) s.points = 0;
@@ -168,7 +245,7 @@ function recordEvent(type, summary, missionId) {
     id: uid() + Date.now().toString(36),
     type,
     byUid: (typeof Sync !== "undefined" && Sync.user) ? Sync.user.uid : "",
-    byName: (typeof Sync !== "undefined" && Sync.user && Sync.user.displayName) || Store.state.profile.me,
+    byName: (typeof Sync !== "undefined" && Sync.user && Sync.user.displayName) || myName(),
     byClient: CLIENT_ID,
     at: Date.now(),
     summary: String(summary || ""),
@@ -178,7 +255,7 @@ function recordEvent(type, summary, missionId) {
 
 /* Firebase Auth (Google) + Firestore.
    - Cuenta personal: listas/{uid} campo `juego` (merge; no toca los demás
-     campos que usa la otra app de Antonio en esa colección).
+     campos que usa la otra app en esa colección).
    - Sala compartida (opcional): salas/{roomCode} campo `juego`. Si las
      reglas lo impiden (permission-denied), se avisa con el código exacto y
      se sigue solo con la cuenta personal.
@@ -197,9 +274,14 @@ function canonicalJSON(value) {
 }
 /* Decide qué hacer con un estado remoto frente al local.
    Devuelve "apply" (gana la nube), "push" (gana lo local) o "same". */
+function stripLocalOnly(state) {
+  const clone = JSON.parse(JSON.stringify(state));
+  if (clone.profile) delete clone.profile.myBirthday; // es de cada cuenta, no de la sala
+  return clone;
+}
 function syncDecision(localState, remoteState, localDirty) {
-  const localJSON = canonicalJSON(normalizeState(JSON.parse(JSON.stringify(localState))));
-  const remoteJSON = canonicalJSON(normalizeState(JSON.parse(JSON.stringify(remoteState))));
+  const localJSON = canonicalJSON(normalizeState(stripLocalOnly(localState)));
+  const remoteJSON = canonicalJSON(normalizeState(stripLocalOnly(remoteState)));
   if (localJSON === remoteJSON) return "same";
   const localAt = Number(localState?.updatedAt) || 0;
   const remoteAt = Number(remoteState?.updatedAt) || 0;
@@ -233,6 +315,7 @@ const Sync = {
   roomCodeListening: "",
   adoptNextRoomState: false, // al unirse a sala ajena: adoptar, no pisar
   memberRegisteredFor: "",
+  members: {},
   listenToken: 0,
   statusMsg: "📴 Sin sesión: modo local en este dispositivo.",
 
@@ -281,7 +364,7 @@ const Sync = {
       " Tus datos siguen guardados en este dispositivo.";
   },
   stateForCloud() {
-    let json = JSON.stringify(Store.state);
+    let json = JSON.stringify(stripLocalOnly(Store.state));
     let stripped = false;
     if (json.length > 900000) { // límite de documento Firestore: 1 MiB
       const clone = JSON.parse(json);
@@ -395,6 +478,7 @@ const Sync = {
     if (this.unsubRoom) { this.unsubRoom(); this.unsubRoom = null; }
     this.roomCodeListening = "";
     this.memberRegisteredFor = "";
+    this.members = {};
     this.listenToken++;
   },
   onUser(user) {
@@ -402,6 +486,7 @@ const Sync = {
     this.user = user;
     if (!sameUser) { this.stopListeners(); this.roomBlocked = false; this.lastPushedJSON = ""; }
     renderAccount();
+    renderAll();
     if (!user) {
       this.setStatus("📴 Sin sesión: modo local en este dispositivo.", "local");
       return;
@@ -429,7 +514,7 @@ const Sync = {
     const decision = syncDecision(Store.state, juego, this.dirty);
     if (decision === "same") {
       this.dirty = false;
-      this.lastPushedJSON = canonicalJSON(normalizeState(JSON.parse(JSON.stringify(juego))));
+      this.lastPushedJSON = canonicalJSON(normalizeState(stripLocalOnly(juego)));
       this.setStatus(this.savedMsg(source === "room" ? "(sala compartida)" : ""), "cloud");
       return;
     }
@@ -452,19 +537,30 @@ const Sync = {
       this.setStatus(this.errorMsg("No se pudo leer tu cuenta en Firestore (listas/" + this.user.uid + ")", e), "error");
     });
   },
-  async registerMember(code) {
+  memberPayload() {
+    const existing = this.members?.[this.user.uid] || {};
+    return {
+      name: this.user.displayName || existing.name || "",
+      email: this.user.email || existing.email || "",
+      photoURL: this.user.photoURL || existing.photoURL || "",
+      birthday: Store.state.profile.myBirthday || existing.birthday || "",
+      joinedAt: Number(existing.joinedAt) || Date.now(),
+    };
+  },
+  async registerMember(code, force) {
     if (!this.user || !this.fb) return;
-    if (this.memberRegisteredFor === code + ":" + this.user.uid) return;
+    if (!force && this.memberRegisteredFor === code + ":" + this.user.uid) return;
     const { dbMod } = this.fb;
     const ref = dbMod.doc(this.fb.db, "salas", code);
     await dbMod.setDoc(ref, {
-      members: { [this.user.uid]: {
-        name: this.user.displayName || Store.state.profile.me,
-        email: this.user.email || "",
-        joinedAt: Date.now(),
-      } },
+      members: { [this.user.uid]: this.memberPayload() },
     }, { merge: true });
     this.memberRegisteredFor = code + ":" + this.user.uid;
+  },
+  async refreshMemberProfile() {
+    if (!this.user || !this.fb || !this.roomEnabled || this.roomBlocked) return;
+    try { await this.registerMember(Store.state.profile.roomCode, true); }
+    catch (e) { console.warn("No se pudo actualizar el miembro de la sala", e); }
   },
   async listenRoom() {
     if (!this.user || this.roomBlocked) return;
@@ -493,6 +589,11 @@ const Sync = {
     }
     if (token !== this.listenToken || !this.user) return; // cambió de sala/sesión mientras tanto
     this.unsubRoom = dbMod.onSnapshot(this.roomRef(), (snap) => {
+      const members = snap.exists() ? (snap.data()?.members || {}) : {};
+      if (canonicalJSON(members) !== canonicalJSON(this.members)) {
+        this.members = members;
+        renderAll();
+      }
       if (snap.metadata.hasPendingWrites) return; // eco propio en curso
       const juego = snap.exists() ? snap.data()?.juego : null;
       if (!juego) {
@@ -531,13 +632,14 @@ const Sync = {
     for (const m of Store.state.missions) if (m.evidence) localEvidence.set("m:" + m.id, m.evidence);
     for (const h of Store.state.history) if (h.evidence) localEvidence.set("h:" + h.id, h.evidence);
     const next = normalizeState(JSON.parse(JSON.stringify(juego)));
+    next.profile.myBirthday = Store.state.profile.myBirthday || "";
     for (const m of next.missions) if (!m.evidence && localEvidence.has("m:" + m.id)) m.evidence = localEvidence.get("m:" + m.id);
     for (const h of next.history) if (!h.evidence && localEvidence.has("h:" + h.id)) h.evidence = localEvidence.get("h:" + h.id);
     this.applyingRemote = true;
     Store.state = next;
     Store.saveLocal();
     this.dirty = false;
-    this.lastPushedJSON = canonicalJSON(normalizeState(JSON.parse(JSON.stringify(juego))));
+    this.lastPushedJSON = canonicalJSON(normalizeState(stripLocalOnly(juego)));
     // Render completo sin robar el foco ni perder lo que se esté escribiendo
     // en ajustes (los diálogos abiertos no se re-renderizan).
     const active = document.activeElement;
@@ -586,11 +688,7 @@ const Sync = {
       // Una sola escritura al documento de sala (con membresía en el mismo
       // merge si aún no estaba registrada): nada de duplicar estado en
       // personal + sala, ni reescribir members en cada guardado.
-      payload.members = { [this.user.uid]: {
-        name: this.user.displayName || Store.state.profile.me,
-        email: this.user.email || "",
-        joinedAt: Date.now(),
-      } };
+      payload.members = { [this.user.uid]: this.memberPayload() };
     }
     try {
       await dbMod.setDoc(useRoom ? this.roomRef() : this.personalRef(), payload, { merge: true });
@@ -639,7 +737,9 @@ const Sync = {
       if (this.unsubRoom) { this.unsubRoom(); this.unsubRoom = null; }
       this.roomCodeListening = "";
       this.memberRegisteredFor = "";
+      this.members = {};
       this.adoptNextRoomState = false;
+      renderAll();
       this.listenPersonal();
       this.dirty = true;
       this.pushNow(true); // al salir, el estado actual queda en tu cuenta personal
@@ -663,7 +763,7 @@ const RANDOM_TEMPLATES = [
     category: "Comida", difficulty: 1, points: 35, budget: 60, days: 2 },
   { title: "Nota escrita a mano", desc: "Déjale una nota donde la encuentre: espejo, mochila, lonchera…",
     category: "Detalle", difficulty: 1, points: 35, budget: 0, days: 2 },
-  { title: "Cita corta sorpresa", desc: "Invítala a algo de 1 hora: helado, paseo, mirador. Tú organizas todo.",
+  { title: "Cita corta sorpresa", desc: "Invítale a algo de 1 hora: helado, paseo, mirador. Tú organizas todo.",
     category: "Cita", difficulty: 2, points: 100, budget: 300, days: 5 },
   { title: "Compra algo que mencionó que quería", desc: "Recuerda algo que haya dicho que le gusta y consíguelo.",
     category: "Compras", difficulty: 2, points: 90, budget: 400, days: 5 },
@@ -671,26 +771,32 @@ const RANDOM_TEMPLATES = [
     category: "Foto", difficulty: 2, points: 70, budget: 0, days: 4, usePlace: true },
   { title: "Desayuno sorpresa", desc: "Prepárale o llévale desayuno sin avisar.",
     category: "Comida", difficulty: 2, points: 80, budget: 200, days: 4 },
-  { title: "Playlist para ella/él", desc: "Arma una playlist de 10 canciones que te recuerden a tu pareja y compártela.",
+  { title: "Playlist para tu pareja", desc: "Arma una playlist de 10 canciones que te recuerden a tu pareja y compártela.",
     category: "Detalle", difficulty: 1, points: 40, budget: 0, days: 3 },
   { title: "Misión épica: día completo planeado", desc: "Planea un día entero: comida, paseo y cierre bonito. Presupuesto libre pero con plan.",
     category: "Cita", difficulty: 5, points: 300, budget: 1000, days: 10 },
 ];
-function birthdayTemplate(state) {
-  const b = state.profile.partnerBirthday;
-  if (!b) return null;
+function birthdayTemplateFor(dateStr, name, assignee) {
+  if (!dateStr || !name) return null;
   const now = new Date(); now.setHours(0, 0, 0, 0);
-  const bd = new Date(b + "T00:00:00");
+  const bd = new Date(dateStr + "T00:00:00");
+  if (Number.isNaN(bd.getTime())) return null;
   let next = new Date(now.getFullYear(), bd.getMonth(), bd.getDate());
   if (next < now) next = new Date(now.getFullYear() + 1, bd.getMonth(), bd.getDate());
   const daysLeft = Math.round((next - now) / 86400000);
   if (daysLeft > 45) return null;
   return {
-    title: `🎂 Cumpleaños de ${state.profile.partner} en ${daysLeft} días: regalo mínimo $1,000`,
+    title: `🎂 Cumpleaños de ${name} en ${daysLeft} días: regalo mínimo $1,000`,
     desc: "Compra el regalo de cumpleaños con presupuesto mínimo de $1,000 MXN. No lo dejes al último día.",
     category: "Cumpleaños", difficulty: 3, points: 250, budget: 1000,
-    days: Math.max(daysLeft - 1, 1),
+    days: Math.max(daysLeft - 1, 1), assignee,
   };
+}
+function birthdayTemplates(state) {
+  return [
+    birthdayTemplateFor(partnerBirthday(), partnerName(), "me"),
+    birthdayTemplateFor(myBirthday(), myName() === "Tu nombre" ? "" : myName(), "partner"),
+  ].filter(Boolean);
 }
 
 /* ---------- Horario seguro ---------- */
@@ -731,7 +837,12 @@ function toast(msg) {
   clearTimeout(toast._timer);
   toast._timer = setTimeout(() => t.classList.add("hidden"), 3200);
 }
-function nameOf(state, who) { return who === "partner" ? state.profile.partner : state.profile.me; }
+function nameOf(state, who) {
+  if (who === "partner") return partnerName() || "Tu pareja";
+  if (who === "both") return "Ambos";
+  if (who === "me") return myName();
+  return String(who || myName()); // asignación heredada con nombre propio del usuario
+}
 function placeById(state, id) { return state.places.find((p) => p.id === id); }
 
 function renderHeader(state) {
@@ -741,7 +852,9 @@ function renderHeader(state) {
   const themeNames = { vice: "GTA · URBAN LIFE", cyber: "CYBERPUNK", blocks: "MINECRAFT", fantasy: "FANTASÍA" };
   const themeLabel = $("#themeCurrentLabel");
   if (themeLabel) themeLabel.textContent = "INTERFAZ ACTUAL: " + (themeNames[state.profile.theme] || "PERSONALIZADA");
-  $("#coupleNames").textContent = `${state.profile.me} ♥ ${state.profile.partner}`;
+  $("#coupleNames").textContent = partnerName()
+    ? `${myName()} ♥ ${partnerName()}`
+    : `${myName()} ♥ Esperando a tu pareja…`;
   const info = levelInfo(state.xp);
   $("#levelValue").textContent = info.level;
   $("#xpText").textContent = `${info.into}/${info.need}`;
@@ -826,8 +939,12 @@ function renderRewards(state) {
     ${h.evidence ? `<img class="evidence" src="${h.evidence}" alt="Evidencia">` : ""}
   </article>`).join("");
   $("#historyEmpty").classList.toggle("hidden", items.length > 0);
+  const rewardEmpty = $("#rewardEmpty");
+  if (rewardEmpty) rewardEmpty.classList.toggle("hidden", state.rewards.length > 0);
 }
 function renderPlaces(state) {
+  const placeEmpty = $("#placeEmpty");
+  if (placeEmpty) placeEmpty.classList.toggle("hidden", state.places.length > 0);
   $("#placeList").innerHTML = state.places.map((p) => `<article class="card">
     <h3>${esc(p.emoji || "📍")} ${esc(p.name)}</h3>
     ${p.note ? `<p>${esc(p.note)}</p>` : ""}
@@ -847,9 +964,10 @@ function renderSafe(state) {
 }
 function renderSettings(state) {
   const focused = document.activeElement?.id;
-  if (focused !== "meName") $("#meName").value = state.profile.me;
-  if (focused !== "partnerName") $("#partnerName").value = state.profile.partner;
-  if (focused !== "partnerBirthday") $("#partnerBirthday").value = state.profile.partnerBirthday || "";
+  if (focused !== "meName") $("#meName").value = Sync.user ? myName() : "";
+  if (focused !== "partnerName") $("#partnerName").value = partnerName();
+  if (focused !== "myBirthday") $("#myBirthday").value = myBirthday();
+  if (focused !== "partnerBirthday") $("#partnerBirthday").value = partnerBirthday();
   $("#roomCode").textContent = state.profile.roomCode;
   $("#syncStatus").textContent = Sync.statusMsg;
   const toggle = $("#roomSyncToggle");
@@ -1056,10 +1174,9 @@ function generateRandomMission() {
   const block = activeSafeBlock(state);
   if (block) { toast(`🛡️ Horario seguro (${block.label}): no se generan misiones ahorita.`); return; }
   const pool = [...RANDOM_TEMPLATES];
-  const bday = birthdayTemplate(state);
-  if (bday) pool.push(bday, bday); // más probabilidad cerca del cumpleaños
+  for (const bday of birthdayTemplates(state)) pool.push(bday, bday);
   const tpl = pool[Math.floor(Math.random() * pool.length)];
-  const assignee = Math.random() < 0.5 ? "me" : "partner";
+  const assignee = tpl.assignee || (Math.random() < 0.5 ? "me" : "partner");
   let placeId = "";
   if (tpl.usePlace && state.places.length)
     placeId = state.places[Math.floor(Math.random() * state.places.length)].id;
@@ -1135,9 +1252,13 @@ function openMissionDialog(mission) {
   $("#mfPoints").value = mission?.points || 50;
   $("#mfBudget").value = mission?.budget || 0;
   $("#mfDeadline").value = mission?.deadline || plusDays(3);
+  const legacyAssignee = mission?.assignee &&
+    !["me", "partner", "both"].includes(mission.assignee) ? mission.assignee : "";
   $("#mfAssignee").innerHTML =
-    `<option value="me">${esc(state.profile.me)}</option>
-     <option value="partner">${esc(state.profile.partner)}</option>`;
+    `<option value="me">${esc(myName())} (yo)</option>
+     <option value="partner">${esc(partnerName() || "Tu pareja")}</option>
+     <option value="both">Ambos</option>` +
+    (legacyAssignee ? `<option value="${esc(legacyAssignee)}">${esc(legacyAssignee)}</option>` : "");
   $("#mfAssignee").value = mission?.assignee || "partner";
   $("#mfPlace").innerHTML = `<option value="">Sin lugar</option>` +
     state.places.map((p) => `<option value="${p.id}">${esc(p.emoji || "📍")} ${esc(p.name)}</option>`).join("");
@@ -1357,9 +1478,10 @@ function wire() {
     Sync.roomBlocked = false;
     Sync.adoptNextRoomState = true; // adoptar el estado de la sala, no pisarlo
     Sync.memberRegisteredFor = "";
+    Sync.members = {};
     if (Sync.unsubRoom) { Sync.unsubRoom(); Sync.unsubRoom = null; }
     Sync.roomCodeListening = "";
-    renderSettings(Store.state);
+    renderAll();
     $("#roomSyncToggle").checked = true;
     Sync.setRoomEnabled(true);
     toast(Sync.user ? "💘 Uniéndote a la sala " + code + "…"
@@ -1378,15 +1500,11 @@ function wire() {
   });
 
   /* Pareja / ajustes */
-  const profileChange = () => {
-    const s = Store.state;
-    s.profile.me = $("#meName").value.trim() || s.profile.me;
-    s.profile.partner = $("#partnerName").value.trim() || s.profile.partner;
-    s.profile.partnerBirthday = $("#partnerBirthday").value;
+  $("#myBirthday").addEventListener("change", () => {
+    Store.state.profile.myBirthday = $("#myBirthday").value;
     Store.save(); renderAll();
-  };
-  ["meName", "partnerName", "partnerBirthday"].forEach((id) =>
-    $("#" + id).addEventListener("change", profileChange));
+    Sync.refreshMemberProfile();
+  });
   $("#copyRoomBtn").addEventListener("click", async () => {
     try { await navigator.clipboard.writeText(Store.state.profile.roomCode); toast("📋 Código copiado."); }
     catch { toast("Código: " + Store.state.profile.roomCode); }
@@ -1395,7 +1513,8 @@ function wire() {
     Store.state.profile.roomCode = makeRoomCode();
     Sync.adoptNextRoomState = false;
     Sync.memberRegisteredFor = "";
-    Store.saveLocal(); renderSettings(Store.state); toast("🔑 Nuevo código de sala.");
+    Sync.members = {};
+    Store.saveLocal(); renderAll(); toast("🔑 Nuevo código de sala.");
     if (Sync.roomEnabled && Sync.user) {
       Sync.roomBlocked = false;
       if (Sync.unsubRoom) { Sync.unsubRoom(); Sync.unsubRoom = null; }
@@ -1425,8 +1544,8 @@ function wire() {
     e.target.value = "";
   });
   $("#resetBtn").addEventListener("click", () => {
-    if (confirm("¿Restablecer todo a los datos de ejemplo? Se pierde el progreso actual.")) {
-      Store.reset(); renderAll(); toast("♻️ Datos restablecidos.");
+    if (confirm("¿Restablecer todo y empezar de cero? Se pierde el progreso actual.")) {
+      Store.reset(); renderAll(); toast("♻️ App restablecida, lista para empezar de cero.");
     }
   });
 

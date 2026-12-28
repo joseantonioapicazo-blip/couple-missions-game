@@ -1,6 +1,6 @@
 rules_version = '2';
 // Reglas de Couple Missions.
-// - listas/{uid}: cuenta personal (compatibilidad con la otra app de Antonio).
+// - listas/{uid}: cuenta personal (compatibilidad con la otra app).
 // - salas/{roomCode}: solo miembros leen/escriben; unirse solo puede agregar
 //   el propio uid a `members` (nada más). Crear la sala exige incluirse.
 // - usuarios/{uid}/tokens: solo el dueño gestiona sus tokens FCM.

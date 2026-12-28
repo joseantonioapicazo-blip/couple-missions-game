@@ -1,4 +1,4 @@
-// Configuración web de Firebase reutilizada del proyecto existente de Antonio
+// Configuración web de Firebase reutilizada del proyecto existente
 // (repo couple-missions-descarga). Es configuración pública de cliente;
 // la seguridad depende de Firebase Auth + reglas de Firestore.
 globalThis.FIREBASE_CONFIG = {
