@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="es-419" data-theme="vice">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1b0533">
+<meta name="description" content="Misiones para pareja estilo videojuego: mapa, rutas, puntos, recompensas y evidencia con foto.">
+<title>Couple Missions — Misiones para pareja</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon.svg">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="hud">
+  <div class="hud-top">
+    <div>
+      <h1>💘 Couple Missions</h1>
+      <p class="subtitle" id="coupleNames">Antonio ♥ Zuri</p>
+    </div>
+    <button id="installBtn" class="btn small ghost hidden" type="button">📲 Instalar</button>
+  </div>
+  <div class="hud-stats">
+    <div class="stat"><span class="stat-label">Nivel</span><strong id="levelValue">1</strong></div>
+    <div class="stat grow">
+      <span class="stat-label">XP <span id="xpText"></span></span>
+      <div class="xpbar"><div id="xpFill"></div></div>
+    </div>
+    <div class="stat"><span class="stat-label">Puntos</span><strong id="pointsValue">0</strong></div>
+  </div>
+  <div id="safeBanner" class="safe-banner" role="status"></div>
+  <div class="theme-row" role="group" aria-label="Tema visual">
+    <button type="button" class="theme-chip" data-theme-btn="vice">🌴 Vice Neón</button>
+    <button type="button" class="theme-chip" data-theme-btn="cyber">🤖 Cyberpunk</button>
+    <button type="button" class="theme-chip" data-theme-btn="blocks">⛏️ Bloques</button>
+    <button type="button" class="theme-chip" data-theme-btn="fantasy">🗡️ Fantasía</button>
+  </div>
+</header>
+
+<main>
+  <!-- MISIONES -->
+  <section id="view-missions" class="view active">
+    <div class="actions">
+      <button id="randomMissionBtn" class="btn primary" type="button">🎲 Misión aleatoria</button>
+      <button id="newMissionBtn" class="btn" type="button">➕ Crear misión</button>
+    </div>
+    <div class="filters" id="missionFilters">
+      <button type="button" class="chip active" data-filter="active">Activas</button>
+      <button type="button" class="chip" data-filter="pending">Por aprobar</button>
+      <button type="button" class="chip" data-filter="done">Completadas</button>
+      <button type="button" class="chip" data-filter="all">Todas</button>
+    </div>
+    <div id="missionList" class="cards"></div>
+    <p id="missionEmpty" class="empty hidden">No hay misiones aquí todavía. Crea una o genera una aleatoria 🎲</p>
+  </section>
+
+  <!-- MAPA -->
+  <section id="view-map" class="view">
+    <div class="actions wrap">
+      <button type="button" class="btn small mode-btn active" data-map-mode="view">👀 Ver</button>
+      <button type="button" class="btn small mode-btn" data-map-mode="place">📍 Agregar lugar</button>
+      <button type="button" class="btn small mode-btn" data-map-mode="route">🧭 Trazar ruta</button>
+    </div>
+    <label class="field">Misión para la ruta
+      <select id="routeMissionSelect"></select>
+    </label>
+    <div class="map-wrap">
+      <svg id="gameMap" viewBox="0 0 400 520" role="img" aria-label="Mapa esquemático de Monterrey y Guadalupe">
+        <defs>
+          <pattern id="grid" width="25" height="25" patternUnits="userSpaceOnUse">
+            <path d="M25 0H0V25" fill="none" class="map-grid-line"/>
+          </pattern>
+        </defs>
+        <rect width="400" height="520" class="map-bg"/>
+        <rect width="400" height="520" fill="url(#grid)"/>
+        <!-- Río Santa Catarina (esquemático) -->
+        <path d="M-10 330 C 80 300, 150 350, 230 325 S 360 300, 410 320" class="map-river"/>
+        <!-- Avenidas esquemáticas -->
+        <path d="M20 520 L120 300 L170 120 L210 -10" class="map-road major"/>
+        <path d="M-10 180 H410" class="map-road"/>
+        <path d="M-10 430 C 120 400, 260 450, 410 410" class="map-road"/>
+        <path d="M300 520 L285 330 L320 150 L350 -10" class="map-road"/>
+        <path d="M60 -10 L90 180 L60 360 L90 520" class="map-road minor"/>
+        <!-- Cerro de la Silla (silueta propia) -->
+        <path d="M250 300 L290 235 L310 262 L335 225 L380 300 Z" class="map-hill"/>
+        <text x="315" y="318" class="map-label small-label">Cerro de la Silla</text>
+        <text x="105" y="150" class="map-label">MONTERREY</text>
+        <text x="285" y="395" class="map-label">GUADALUPE</text>
+        <text x="30" y="80" class="map-label small-label">San Nicolás</text>
+        <text x="150" y="345" class="map-label small-label river-label">Río Santa Catarina</text>
+        <g id="routeLayer"></g>
+        <g id="placeLayer"></g>
+      </svg>
+      <p class="map-hint" id="mapHint">Toca un pin para ver el lugar. Mapa esquemático, no para navegar.</p>
+    </div>
+    <div class="actions wrap">
+      <button id="undoRouteBtn" class="btn small" type="button">↩️ Deshacer punto</button>
+      <button id="clearRouteBtn" class="btn small danger" type="button">🗑️ Borrar ruta</button>
+    </div>
+    <h2>📍 Lugares de la pareja</h2>
+    <div id="placeList" class="cards"></div>
+  </section>
+
+  <!-- RECOMPENSAS -->
+  <section id="view-rewards" class="view">
+    <div class="panel center">
+      <p class="big-points"><span id="rewardPoints">0</span> ⭐</p>
+      <p class="muted">puntos disponibles para canjear</p>
+    </div>
+    <div class="actions">
+      <button id="newRewardBtn" class="btn" type="button">➕ Nueva recompensa</button>
+    </div>
+    <div id="rewardList" class="cards"></div>
+    <h2>🏆 Historial</h2>
+    <div id="historyList" class="cards"></div>
+    <p id="historyEmpty" class="empty hidden">Todavía no hay misiones completadas ni canjes.</p>
+  </section>
+
+  <!-- PAREJA / AJUSTES -->
+  <section id="view-settings" class="view">
+    <div class="panel">
+      <h2>👥 Pareja y sala</h2>
+      <label class="field">Tu nombre <input id="meName" type="text" autocomplete="name"></label>
+      <label class="field">Nombre de tu pareja <input id="partnerName" type="text"></label>
+      <label class="field">Cumpleaños de tu pareja <input id="partnerBirthday" type="date"></label>
+      <p class="muted">Código de sala (para la futura sincronización entre dos teléfonos):</p>
+      <div class="room-row">
+        <code id="roomCode">—</code>
+        <button id="copyRoomBtn" class="btn small" type="button">Copiar</button>
+        <button id="newRoomBtn" class="btn small ghost" type="button">Nuevo código</button>
+      </div>
+      <p class="muted" id="syncStatus"></p>
+      <div class="actions wrap">
+        <button id="exportBtn" class="btn small" type="button">⬇️ Exportar datos</button>
+        <label class="btn small file-btn">⬆️ Importar datos
+          <input id="importInput" type="file" accept="application/json" hidden>
+        </label>
+      </div>
+      <p class="muted">Mientras no haya servidor, exporta el archivo y pásaselo a tu pareja para compartir el progreso. Ver README para activar sincronización real.</p>
+    </div>
+
+    <div class="panel">
+      <h2>🛡️ Horario seguro</h2>
+      <p class="muted">En estos horarios la app <strong>no genera ni asigna misiones aleatorias</strong> (trabajo, escuela, dormir…).</p>
+      <div id="safeList" class="cards"></div>
+      <form id="safeForm">
+        <label class="field">Etiqueta <input id="safeLabel" type="text" placeholder="Trabajo" required></label>
+        <div class="days" id="safeDays"></div>
+        <div class="row2">
+          <label class="field">Desde <input id="safeStart" type="time" value="07:00" required></label>
+          <label class="field">Hasta <input id="safeEnd" type="time" value="15:00" required></label>
+        </div>
+        <button class="btn primary" type="submit">Agregar horario seguro</button>
+      </form>
+    </div>
+
+    <div class="panel">
+      <h2>⚙️ Datos</h2>
+      <button id="resetBtn" class="btn danger" type="button">Restablecer datos de ejemplo</button>
+    </div>
+  </section>
+</main>
+
+<nav class="tabbar" aria-label="Secciones">
+  <button type="button" class="tab active" data-view="missions">🎯<span>Misiones</span></button>
+  <button type="button" class="tab" data-view="map">🗺️<span>Mapa</span></button>
+  <button type="button" class="tab" data-view="rewards">🏆<span>Premios</span></button>
+  <button type="button" class="tab" data-view="settings">👥<span>Pareja</span></button>
+</nav>
+
+<!-- Modal misión -->
+<dialog id="missionDialog">
+  <form id="missionForm" method="dialog">
+    <h2 id="missionDialogTitle">Nueva misión</h2>
+    <input type="hidden" id="mfId">
+    <label class="field">Título <input id="mfTitle" type="text" required placeholder="Ej. Llevarle glorias"></label>
+    <label class="field">Descripción <textarea id="mfDesc" rows="3" placeholder="Detalles de la misión…"></textarea></label>
+    <div class="row2">
+      <label class="field">Categoría
+        <select id="mfCategory">
+          <option>Detalle</option><option>Compras</option><option>Foto</option>
+          <option>Flores</option><option>Comida</option><option>Cita</option>
+          <option>Cumpleaños</option><option>Otro</option>
+        </select>
+      </label>
+      <label class="field">Dificultad
+        <select id="mfDifficulty">
+          <option value="1">⭐ Fácil</option>
+          <option value="2">⭐⭐ Media</option>
+          <option value="3">⭐⭐⭐ Difícil</option>
+          <option value="5">⭐⭐⭐⭐⭐ Épica</option>
+        </select>
+      </label>
+    </div>
+    <div class="row2">
+      <label class="field">Puntos <input id="mfPoints" type="number" min="1" max="10000" value="50" required></label>
+      <label class="field">Presupuesto (MXN) <input id="mfBudget" type="number" min="0" step="10" value="0"></label>
+    </div>
+    <div class="row2">
+      <label class="field">Asignada a
+        <select id="mfAssignee"></select>
+      </label>
+      <label class="field">Fecha límite <input id="mfDeadline" type="date"></label>
+    </div>
+    <label class="field">Lugar
+      <select id="mfPlace"><option value="">Sin lugar</option></select>
+    </label>
+    <div class="dialog-actions">
+      <button type="button" class="btn ghost" data-close>Cancelar</button>
+      <button type="submit" class="btn primary">Guardar misión</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Modal lugar -->
+<dialog id="placeDialog">
+  <form id="placeForm" method="dialog">
+    <h2>Nuevo lugar</h2>
+    <label class="field">Nombre <input id="pfName" type="text" required placeholder="Ej. Nuestro café"></label>
+    <label class="field">Nota <input id="pfNote" type="text" placeholder="Aquí fue nuestra primera cita"></label>
+    <div class="dialog-actions">
+      <button type="button" class="btn ghost" data-close>Cancelar</button>
+      <button type="submit" class="btn primary">Guardar lugar</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Modal recompensa -->
+<dialog id="rewardDialog">
+  <form id="rewardForm" method="dialog">
+    <h2>Nueva recompensa</h2>
+    <label class="field">Recompensa <input id="rfTitle" type="text" required placeholder="Ej. Cena elegida por ti"></label>
+    <label class="field">Costo en puntos <input id="rfCost" type="number" min="1" value="200" required></label>
+    <div class="dialog-actions">
+      <button type="button" class="btn ghost" data-close>Cancelar</button>
+      <button type="submit" class="btn primary">Guardar</button>
+    </div>
+  </form>
+</dialog>
+
+<input id="evidenceInput" type="file" accept="image/*" capture="environment" hidden>
+<div id="toast" class="toast hidden" role="status"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
