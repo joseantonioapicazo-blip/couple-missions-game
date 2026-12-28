@@ -15,6 +15,15 @@ const money = (n) => "$" + Number(n || 0).toLocaleString("es-MX") + " MXN";
 const todayISO = () => new Date().toISOString().slice(0, 10);
 const plusDays = (d) => { const t = new Date(); t.setDate(t.getDate() + d); return t.toISOString().slice(0, 10); };
 const DAY_NAMES = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
+/* Identidad estable de ESTE dispositivo/navegador: sirve para detectar el
+   eco de las propias escrituras y desempatar conflictos simultáneos. */
+const CLIENT_ID = (() => {
+  try {
+    let id = localStorage.getItem("couple-missions-client-id");
+    if (!id) { id = uid() + uid(); localStorage.setItem("couple-missions-client-id", id); }
+    return id;
+  } catch { return uid() + uid(); }
+})();
 
 /* ---------- Datos de ejemplo ---------- */
 function seedState() {
@@ -54,6 +63,9 @@ function seedState() {
       { id: uid(), title: "🧺 Día de picnic completo", cost: 800 },
     ],
     history: [],
+    lastEvent: null,
+    updatedBy: "",
+    updatedByUid: "",
     safeBlocks: [
       { id: uid(), label: "Trabajo", days: [1, 2, 3, 4, 5, 6], start: "07:00", end: "15:00" },
       { id: uid(), label: "Dormir", days: [0, 1, 2, 3, 4, 5, 6], start: "23:30", end: "06:30" },
@@ -97,6 +109,9 @@ function normalizeState(state) {
   if (!Number.isFinite(s.points)) s.points = 0;
   if (!Number.isFinite(s.xp)) s.xp = 0;
   s.updatedAt = Number.isFinite(Number(s.updatedAt)) ? Number(s.updatedAt) : 0;
+  if (!s.lastEvent || typeof s.lastEvent !== "object") s.lastEvent = null;
+  if (typeof s.updatedBy !== "string") s.updatedBy = "";
+  if (typeof s.updatedByUid !== "string") s.updatedByUid = "";
   for (const place of s.places) {
     if (KNOWN_PLACES[place.id]) Object.assign(place, KNOWN_PLACES[place.id]);
     else if (!hasLatLng(place) && Number.isFinite(Number(place.x)) && Number.isFinite(Number(place.y)))
@@ -136,12 +151,30 @@ const Store = {
   },
   save() {
     this.state.updatedAt = Date.now();
+    this.state.updatedBy = CLIENT_ID;
+    this.state.updatedByUid = (typeof Sync !== "undefined" && Sync.user) ? Sync.user.uid : (this.state.updatedByUid || "");
     this.saveLocal();
     Sync.push();
   },
   replace(next) { this.state = normalizeState(next); this.save(); },
   reset() { this.state = seedState(); this.save(); },
 };
+
+/* Registra el autor de cada acción importante. Viaja dentro del estado
+   (lastEvent) y el backend (Cloud Functions) lo usa para notificar SOLO
+   al otro integrante de la pareja, nunca al autor. */
+function recordEvent(type, summary, missionId) {
+  Store.state.lastEvent = {
+    id: uid() + Date.now().toString(36),
+    type,
+    byUid: (typeof Sync !== "undefined" && Sync.user) ? Sync.user.uid : "",
+    byName: (typeof Sync !== "undefined" && Sync.user && Sync.user.displayName) || Store.state.profile.me,
+    byClient: CLIENT_ID,
+    at: Date.now(),
+    summary: String(summary || ""),
+    missionId: missionId || "",
+  };
+}
 
 /* Firebase Auth (Google) + Firestore.
    - Cuenta personal: listas/{uid} campo `juego` (merge; no toca los demás
@@ -172,8 +205,12 @@ function syncDecision(localState, remoteState, localDirty) {
   const remoteAt = Number(remoteState?.updatedAt) || 0;
   if (remoteAt > localAt) return "apply";
   if (localAt > remoteAt) return "push";
-  // Mismo timestamp pero contenido distinto: si hay cambios locales sin
-  // subir, empujarlos; si no, la nube manda para converger.
+  // Empate de timestamp (cambios simultáneos): desempate determinista por
+  // clientId (updatedBy). Ambos dispositivos calculan el mismo ganador,
+  // así convergen sin revertirse mutuamente en bucle.
+  const localBy = String(localState?.updatedBy || "");
+  const remoteBy = String(remoteState?.updatedBy || "");
+  if (remoteBy !== localBy) return remoteBy > localBy ? "apply" : "push";
   return localDirty ? "push" : "apply";
 }
 
@@ -194,6 +231,9 @@ const Sync = {
   roomEnabled: false,
   roomBlocked: false,
   roomCodeListening: "",
+  adoptNextRoomState: false, // al unirse a sala ajena: adoptar, no pisar
+  memberRegisteredFor: "",
+  listenToken: 0,
   statusMsg: "📴 Sin sesión: modo local en este dispositivo.",
 
   prefs() {
@@ -354,6 +394,8 @@ const Sync = {
     if (this.unsubPersonal) { this.unsubPersonal(); this.unsubPersonal = null; }
     if (this.unsubRoom) { this.unsubRoom(); this.unsubRoom = null; }
     this.roomCodeListening = "";
+    this.memberRegisteredFor = "";
+    this.listenToken++;
   },
   onUser(user) {
     const sameUser = Boolean(user && this.user && user.uid === this.user.uid);
@@ -364,6 +406,7 @@ const Sync = {
       this.setStatus("📴 Sin sesión: modo local en este dispositivo.", "local");
       return;
     }
+    if (typeof Notifications !== "undefined") Notifications.refreshToken();
     if (sameUser && this.unsubPersonal) return; // ya escuchando; no duplicar
     this.setStatus("☁️ Conectado como " + (user.email || user.displayName || "tu cuenta") + ". Sincronizando…", "connecting");
     this.listenPersonal();
@@ -377,6 +420,12 @@ const Sync = {
   },
   handleRemote(juego, source) {
     if (!juego || typeof juego !== "object") return;
+    // Eco propio: este mismo dispositivo escribió ese estado; no reaplicar.
+    if (juego.updatedBy === CLIENT_ID &&
+        (Number(juego.updatedAt) || 0) <= (Number(Store.state.updatedAt) || 0)) {
+      this.dirty = false;
+      return;
+    }
     const decision = syncDecision(Store.state, juego, this.dirty);
     if (decision === "same") {
       this.dirty = false;
@@ -403,22 +452,63 @@ const Sync = {
       this.setStatus(this.errorMsg("No se pudo leer tu cuenta en Firestore (listas/" + this.user.uid + ")", e), "error");
     });
   },
-  listenRoom() {
+  async registerMember(code) {
+    if (!this.user || !this.fb) return;
+    if (this.memberRegisteredFor === code + ":" + this.user.uid) return;
+    const { dbMod } = this.fb;
+    const ref = dbMod.doc(this.fb.db, "salas", code);
+    await dbMod.setDoc(ref, {
+      members: { [this.user.uid]: {
+        name: this.user.displayName || Store.state.profile.me,
+        email: this.user.email || "",
+        joinedAt: Date.now(),
+      } },
+    }, { merge: true });
+    this.memberRegisteredFor = code + ":" + this.user.uid;
+  },
+  async listenRoom() {
     if (!this.user || this.roomBlocked) return;
     const code = Store.state.profile.roomCode;
     if (this.unsubRoom && this.roomCodeListening === code) return;
     const { dbMod } = this.fb;
-    if (this.unsubRoom) this.unsubRoom();
+    if (this.unsubRoom) { this.unsubRoom(); this.unsubRoom = null; }
+    const token = ++this.listenToken;
     this.roomCodeListening = code;
+    try {
+      // Primero membresía (las reglas exigen ser miembro para leer la sala;
+      // unirse solo puede agregar el propio uid a `members`).
+      await this.registerMember(code);
+    } catch (e) {
+      if (token !== this.listenToken) return;
+      this.roomCodeListening = "";
+      if ((e.code || "").includes("permission-denied")) {
+        this.roomBlocked = true;
+        this.setStatus(this.errorMsg("Las reglas de Firebase no permiten unirte a la sala (salas/" + code + "); tu cuenta personal sí sincroniza", e), "error");
+        toast("⚠️ Sala bloqueada por reglas de Firebase; tu cuenta personal sí sincroniza.");
+        this.listenPersonal();
+      } else {
+        this.setStatus(this.errorMsg("No se pudo entrar a la sala compartida", e), "error");
+      }
+      return;
+    }
+    if (token !== this.listenToken || !this.user) return; // cambió de sala/sesión mientras tanto
     this.unsubRoom = dbMod.onSnapshot(this.roomRef(), (snap) => {
-      if (snap.metadata.hasPendingWrites) return;
+      if (snap.metadata.hasPendingWrites) return; // eco propio en curso
       const juego = snap.exists() ? snap.data()?.juego : null;
       if (!juego) {
-        // Sala nueva: se crea con el estado local solo si este dispositivo
-        // es quien la comparte; quien se une con código ajeno y sala vacía
-        // también la crea (no hay nada que pisar).
+        // Sala nueva (recién creada por la membresía): se siembra con el
+        // estado local; no hay nada ajeno que pisar.
+        this.adoptNextRoomState = false;
         this.pushNow(true);
         this.setStatus("💘 Sala compartida lista (" + code + "). Comparte el código con tu pareja.", "cloud");
+        return;
+      }
+      if (this.adoptNextRoomState) {
+        // Recién unido a la sala de tu pareja: su estado manda, aunque el
+        // local parezca más nuevo. Nunca sobrescribir al entrar.
+        this.adoptNextRoomState = false;
+        this.applyRemote(juego);
+        this.setStatus("💘 Te uniste a la sala " + code + ": ya ves el progreso compartido.", "cloud");
         return;
       }
       this.handleRemote(juego, "room");
@@ -448,7 +538,21 @@ const Sync = {
     Store.saveLocal();
     this.dirty = false;
     this.lastPushedJSON = canonicalJSON(normalizeState(JSON.parse(JSON.stringify(juego))));
+    // Render completo sin robar el foco ni perder lo que se esté escribiendo
+    // en ajustes (los diálogos abiertos no se re-renderizan).
+    const active = document.activeElement;
+    const focusId = active && active.id && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName) ? active.id : "";
+    const focusValue = focusId ? active.value : null;
+    const selStart = focusId && typeof active.selectionStart === "number" ? active.selectionStart : null;
     renderAll();
+    if (focusId) {
+      const el = document.getElementById(focusId);
+      if (el && document.activeElement !== el) {
+        if (focusValue !== null && el.value !== focusValue && el.closest("#view-settings")) el.value = focusValue;
+        el.focus({ preventScroll: true });
+        if (selStart !== null && el.setSelectionRange) { try { el.setSelectionRange(selStart, selStart); } catch {} }
+      }
+    }
     this.applyingRemote = false;
     // Si el código de sala cambió con el estado remoto, re-escuchar.
     if (this.roomEnabled && this.user && !this.roomBlocked &&
@@ -471,41 +575,48 @@ const Sync = {
     this.pushing = true;
     this.setStatus("⏳ Guardando en tu cuenta…", "saving");
     const { dbMod } = this.fb;
+    const useRoom = this.roomEnabled && !this.roomBlocked;
     const payload = {
       juego: data,
       juegoActualizadoEn: dbMod.serverTimestamp(),
       juegoActualizadoPor: this.user.uid,
+      juegoActualizadoPorCliente: CLIENT_ID,
     };
+    if (useRoom && this.memberRegisteredFor !== Store.state.profile.roomCode + ":" + this.user.uid) {
+      // Una sola escritura al documento de sala (con membresía en el mismo
+      // merge si aún no estaba registrada): nada de duplicar estado en
+      // personal + sala, ni reescribir members en cada guardado.
+      payload.members = { [this.user.uid]: {
+        name: this.user.displayName || Store.state.profile.me,
+        email: this.user.email || "",
+        joinedAt: Date.now(),
+      } };
+    }
     try {
-      await dbMod.setDoc(this.personalRef(), payload, { merge: true });
+      await dbMod.setDoc(useRoom ? this.roomRef() : this.personalRef(), payload, { merge: true });
+      if (useRoom) {
+        this.roomCodeListening = Store.state.profile.roomCode;
+        this.memberRegisteredFor = Store.state.profile.roomCode + ":" + this.user.uid;
+      }
       this.lastPushedJSON = canonical;
       this.lastSavedAt = Date.now();
-      // ¿Cambió algo mientras escribía? Entonces sigue sucio y se re-empuja.
       const nowCanonical = this.stateForCloud().canonical;
       this.dirty = nowCanonical !== canonical;
-      this.setStatus(this.savedMsg(stripped
-        ? "Ojo: las fotos de evidencia pesaban demasiado para Firestore y no se subieron; quedan en este dispositivo." : ""),
+      this.setStatus(this.savedMsg((useRoom ? "(sala compartida)" : "") + (stripped
+        ? " Ojo: las fotos de evidencia pesaban demasiado para Firestore y no se subieron; quedan en este dispositivo." : "")),
         "cloud");
     } catch (e) {
-      console.warn("Firestore push personal", e);
+      console.warn("Firestore push", e);
       this.dirty = true;
-      this.setStatus(this.errorMsg("No se pudo subir tu progreso a tu cuenta", e), "error");
       this.pushing = false;
-      return;
-    }
-    if (this.roomEnabled && !this.roomBlocked) {
-      try {
-        await dbMod.setDoc(this.roomRef(), payload, { merge: true });
-        this.roomCodeListening = Store.state.profile.roomCode;
-      } catch (e) {
-        if ((e.code || "").includes("permission-denied")) {
-          this.roomBlocked = true;
-          this.setStatus(this.errorMsg("Tu cuenta se guardó, pero las reglas de Firebase no permiten escribir la sala compartida", e), "error");
-        } else {
-          console.warn("Firestore push sala", e);
-          this.setStatus(this.errorMsg("Tu cuenta se guardó, pero la sala compartida no", e), "error");
-        }
+      if (useRoom && (e.code || "").includes("permission-denied")) {
+        this.roomBlocked = true;
+        this.setStatus(this.errorMsg("Las reglas de Firebase no permiten escribir la sala compartida; se seguirá con tu cuenta personal", e), "error");
+        this.pushNow(true); // respaldo: cuenta personal
+      } else {
+        this.setStatus(this.errorMsg("No se pudo subir tu progreso", e), "error");
       }
+      return;
     }
     this.pushing = false;
     if (this.pushQueued || this.dirty) {
@@ -527,8 +638,13 @@ const Sync = {
     else {
       if (this.unsubRoom) { this.unsubRoom(); this.unsubRoom = null; }
       this.roomCodeListening = "";
+      this.memberRegisteredFor = "";
+      this.adoptNextRoomState = false;
       this.listenPersonal();
+      this.dirty = true;
+      this.pushNow(true); // al salir, el estado actual queda en tu cuenta personal
       this.setStatus("☁️ Sala compartida desactivada. Solo sincroniza tu cuenta personal.", "cloud");
+      if (typeof Notifications !== "undefined") Notifications.refreshToken();
     }
   },
 };
@@ -730,9 +846,10 @@ function renderSafe(state) {
   </article>`).join("") || `<p class="empty">Sin horarios seguros configurados.</p>`;
 }
 function renderSettings(state) {
-  $("#meName").value = state.profile.me;
-  $("#partnerName").value = state.profile.partner;
-  $("#partnerBirthday").value = state.profile.partnerBirthday || "";
+  const focused = document.activeElement?.id;
+  if (focused !== "meName") $("#meName").value = state.profile.me;
+  if (focused !== "partnerName") $("#partnerName").value = state.profile.partner;
+  if (focused !== "partnerBirthday") $("#partnerBirthday").value = state.profile.partnerBirthday || "";
   $("#roomCode").textContent = state.profile.roomCode;
   $("#syncStatus").textContent = Sync.statusMsg;
   const toggle = $("#roomSyncToggle");
@@ -929,6 +1046,8 @@ function addMission(state, data) {
     createdAt: Date.now(), placeId: "", budget: 0, deadline: "",
   }, data);
   state.missions.unshift(mission);
+  recordEvent(mission.source === "random" ? "mission_random" : "mission_created",
+    `Nueva misión: ${mission.title}`, mission.id);
   Store.save(); renderAll();
   return mission;
 }
@@ -967,6 +1086,7 @@ function completeWithEvidence(missionId, file) {
     URL.revokeObjectURL(url);
     mission.evidence = canvas.toDataURL("image/jpeg", 0.8);
     mission.status = "pending";
+    recordEvent("evidence_uploaded", `Evidencia subida para: ${mission.title}`, mission.id);
     Store.save(); renderAll();
     toast("📸 Evidencia enviada. Falta que tu pareja la apruebe.");
   };
@@ -982,6 +1102,7 @@ function approveMission(missionId) {
   mission.completedAt = Date.now();
   state.points += mission.points;
   state.xp += mission.points;
+  recordEvent("mission_approved", `Misión aprobada: ${mission.title} (+${mission.points} ⭐)`, mission.id);
   state.history.unshift({
     id: uid(), at: Date.now(), title: `✅ ${mission.title}`,
     detail: `${nameOf(state, mission.assignee)} ganó ${mission.points} ⭐`,
@@ -997,6 +1118,7 @@ function rejectMission(missionId) {
   if (!mission) return;
   mission.status = "active";
   mission.evidence = "";
+  recordEvent("mission_rejected", `Evidencia rechazada: ${mission.title}`, mission.id);
   Store.save(); renderAll();
   toast("↩️ Evidencia rechazada; la misión sigue activa.");
 }
@@ -1063,6 +1185,7 @@ function wire() {
         const existing = state.missions.find((m) => m.id === id);
         if (!existing) { toast("No se encontró la misión que intentas editar."); return; }
         Object.assign(existing, data);
+        recordEvent("mission_edited", `Misión editada: ${data.title}`, existing.id);
         Store.save(); renderAll(); toast("✏️ Misión actualizada.");
       } else {
         addMission(state, data);
@@ -1087,6 +1210,7 @@ function wire() {
       if (act === "reject") rejectMission(id);
       if (act === "edit" && mission) openMissionDialog(mission);
       if (act === "delete" && mission && confirm(`¿Borrar la misión “${mission.title}”?`)) {
+        recordEvent("mission_deleted", `Misión borrada: ${mission.title}`, id);
         state.missions = state.missions.filter((m) => m.id !== id);
         Store.save(); renderAll(); toast("🗑️ Misión borrada.");
       }
@@ -1105,6 +1229,7 @@ function wire() {
       const reward = state.rewards.find((r) => r.id === rewardBtn.dataset.reward);
       if (reward && state.points >= reward.cost && confirm(`¿Canjear “${reward.title}” por ${reward.cost} ⭐?`)) {
         state.points -= reward.cost;
+        recordEvent("reward_redeemed", `Recompensa canjeada: ${reward.title} (-${reward.cost} ⭐)`);
         state.history.unshift({ id: uid(), at: Date.now(),
           title: `🎁 Canje: ${reward.title}`, detail: `-${reward.cost} ⭐`, evidence: "" });
         Store.save(); renderAll(); toast("🎁 ¡Recompensa canjeada!");
@@ -1183,6 +1308,7 @@ function wire() {
         return;
       }
       Store.state.places.push({ id: uid(), name, note: $("#pfNote").value.trim(), lat, lng, emoji: "💘" });
+      recordEvent("place_added", `Nuevo lugar: ${name}`);
       pendingPlacePoint = null;
       $("#pfLat").value = ""; $("#pfLng").value = "";
       Store.save(); renderAll(); toast("📍 Lugar guardado correctamente.");
@@ -1221,12 +1347,16 @@ function wire() {
     toast("👋 Sesión cerrada. Tus datos quedan en este dispositivo.");
   });
   $("#roomSyncToggle").addEventListener("change", (e) => Sync.setRoomEnabled(e.target.checked));
+  const notifBtn = $("#enableNotificationsBtn");
+  if (notifBtn) notifBtn.addEventListener("click", () => Notifications.enable());
   $("#joinRoomBtn").addEventListener("click", () => {
     const code = $("#joinRoomInput").value.trim().toUpperCase();
     if (!/^AMOR-[A-Z0-9]{6}$/.test(code)) { toast("Código inválido: debe ser AMOR-XXXXXX."); return; }
     Store.state.profile.roomCode = code;
     Store.saveLocal();
     Sync.roomBlocked = false;
+    Sync.adoptNextRoomState = true; // adoptar el estado de la sala, no pisarlo
+    Sync.memberRegisteredFor = "";
     if (Sync.unsubRoom) { Sync.unsubRoom(); Sync.unsubRoom = null; }
     Sync.roomCodeListening = "";
     renderSettings(Store.state);
@@ -1242,6 +1372,7 @@ function wire() {
     e.preventDefault();
     Store.state.rewards.push({ id: uid(), title: $("#rfTitle").value.trim(),
       cost: Math.max(1, Number($("#rfCost").value) || 1) });
+    recordEvent("reward_created", `Nueva recompensa: ${$("#rfTitle").value.trim()}`);
     Store.save(); renderAll(); toast("🎁 Recompensa agregada.");
     $("#rewardDialog").close();
   });
@@ -1262,6 +1393,8 @@ function wire() {
   });
   $("#newRoomBtn").addEventListener("click", () => {
     Store.state.profile.roomCode = makeRoomCode();
+    Sync.adoptNextRoomState = false;
+    Sync.memberRegisteredFor = "";
     Store.saveLocal(); renderSettings(Store.state); toast("🔑 Nuevo código de sala.");
     if (Sync.roomEnabled && Sync.user) {
       Sync.roomBlocked = false;
@@ -1320,6 +1453,121 @@ function wire() {
   $$("[data-close]").forEach((b) => b.addEventListener("click", () =>
     b.closest("dialog").close()));
 }
+
+/* ---------- Notificaciones push (FCM) ----------
+   Requiere: clave pública VAPID en firebase-config.js (window.VAPID_PUBLIC_KEY),
+   permiso del navegador y backend desplegado (functions/) que envíe el push.
+   Sin clave o sin permiso, la app funciona igual, solo sin notificaciones. */
+const Notifications = {
+  messaging: null,
+  token: "",
+  supported() {
+    return "Notification" in window && "serviceWorker" in navigator && "PushManager" in window;
+  },
+  status(msg) { const el = $("#notifStatus"); if (el) el.textContent = msg; },
+  initStatus() {
+    if (!this.supported()) {
+      this.status("🔕 Este navegador no soporta notificaciones push. En iPhone hay que instalar la app en la pantalla de inicio (iOS 16.4+).");
+      return;
+    }
+    if (!window.VAPID_PUBLIC_KEY) {
+      this.status("🔕 Notificaciones aún no configuradas: falta pegar la clave pública VAPID en firebase-config.js (ver docs/NOTIFICACIONES.md).");
+      return;
+    }
+    if (Notification.permission === "granted")
+      this.status("🔔 Notificaciones activadas en este dispositivo.");
+    else if (Notification.permission === "denied")
+      this.status("🔕 Permiso de notificaciones bloqueado en el navegador. Actívalo en los ajustes del sitio para recibir avisos.");
+    else
+      this.status("🔔 Activa las notificaciones para enterarte de misiones nuevas aunque la app esté cerrada.");
+  },
+  async tokenHash(token) {
+    const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+    return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 40);
+  },
+  async getMessaging() {
+    if (this.messaging) return this.messaging;
+    const ready = await Sync.init();
+Notifications.initStatus();
+    if (!ready || !Sync.fb) throw new Error("Firebase no cargó");
+    const msgMod = await import("https://www.gstatic.com/firebasejs/10.12.5/firebase-messaging.js");
+    if (!(await msgMod.isSupported())) throw new Error("messaging-no-soportado");
+    this.messaging = msgMod.getMessaging(Sync.fb.app);
+    msgMod.onMessage(this.messaging, (payload) => {
+      const title = payload.notification?.title || payload.data?.title || "💘 Couple Missions";
+      const body = payload.notification?.body || payload.data?.body || "";
+      toast(title + (body ? " — " + body : ""));
+    });
+    return this.messaging;
+  },
+  async saveToken(token) {
+    if (!Sync.user || !Sync.fb || !token) return;
+    const { dbMod } = Sync.fb;
+    const id = await this.tokenHash(token);
+    await dbMod.setDoc(
+      dbMod.doc(Sync.fb.db, "usuarios", Sync.user.uid, "tokens", id),
+      { token, uid: Sync.user.uid, platform: navigator.userAgent.slice(0, 180),
+        roomCode: Sync.roomEnabled ? Store.state.profile.roomCode : "",
+        clientId: CLIENT_ID, updatedAt: dbMod.serverTimestamp() },
+      { merge: true });
+  },
+  async fetchAndSaveToken() {
+    const messaging = await this.getMessaging();
+    const msgMod = await import("https://www.gstatic.com/firebasejs/10.12.5/firebase-messaging.js");
+    const registration = await navigator.serviceWorker.ready;
+    const token = await msgMod.getToken(messaging, {
+      vapidKey: window.VAPID_PUBLIC_KEY, serviceWorkerRegistration: registration,
+    });
+    if (!token) throw new Error("sin-token");
+    this.token = token;
+    await this.saveToken(token);
+    return token;
+  },
+  /* Con permiso ya concedido: refresca/guarda el token sin pedir nada. */
+  async refreshToken() {
+    try {
+      if (!this.supported() || !window.VAPID_PUBLIC_KEY) { this.initStatus(); return; }
+      if (Notification.permission !== "granted" || !Sync.user) { this.initStatus(); return; }
+      await this.fetchAndSaveToken();
+      this.status("🔔 Notificaciones activadas en este dispositivo.");
+    } catch (e) {
+      console.warn("FCM refresh", e);
+      this.status("⚠️ No se pudo registrar este dispositivo para notificaciones (" + (e.code || e.message || "error") + ").");
+    }
+  },
+  /* Solo desde gesto del usuario (botón). */
+  async enable() {
+    const btn = $("#enableNotificationsBtn");
+    if (btn) btn.disabled = true;
+    try {
+      if (!this.supported()) {
+        this.status("🔕 Este navegador no soporta notificaciones push. En iPhone instala la app en pantalla de inicio (iOS 16.4+).");
+        return;
+      }
+      if (!window.VAPID_PUBLIC_KEY) {
+        this.status("🔕 Falta la clave pública VAPID en firebase-config.js. Genera el par en Firebase Console → Cloud Messaging → Web Push certificates (docs/NOTIFICACIONES.md).");
+        toast("🔕 Falta configurar la clave VAPID.");
+        return;
+      }
+      if (!Sync.user) {
+        this.status("🔐 Primero entra con Google: el token se guarda ligado a tu cuenta y tu sala.");
+        toast("🔐 Primero entra con Google.");
+        return;
+      }
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") {
+        this.status("🔕 Permiso no concedido. Puedes activarlo después en los ajustes del sitio en tu navegador.");
+        return;
+      }
+      await this.fetchAndSaveToken();
+      this.status("🔔 ¡Listo! Este dispositivo recibirá notificaciones de tu pareja.");
+      toast("🔔 Notificaciones activadas.");
+    } catch (e) {
+      console.warn("FCM enable", e);
+      this.status("⚠️ No se pudieron activar las notificaciones (" + (e.code || e.message || "error") + "). Revisa docs/NOTIFICACIONES.md.");
+    } finally { if (btn) btn.disabled = false; }
+  },
+};
 
 /* ---------- PWA ---------- */
 let deferredInstall = null;

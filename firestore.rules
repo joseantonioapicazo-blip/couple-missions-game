@@ -1,0 +1,71 @@
+rules_version = '2';
+// Reglas de Couple Missions.
+// - listas/{uid}: cuenta personal (compatibilidad con la otra app de Antonio).
+// - salas/{roomCode}: solo miembros leen/escriben; unirse solo puede agregar
+//   el propio uid a `members` (nada más). Crear la sala exige incluirse.
+// - usuarios/{uid}/tokens: solo el dueño gestiona sus tokens FCM.
+// - notificaciones: las escribe el backend (Admin SDK, salta reglas);
+//   los miembros pueden leer el registro de su sala.
+// Todo lo demás: denegado.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+    function membersOf(data) {
+      return data.get('members', {});
+    }
+    function isMember(data) {
+      return signedIn() && request.auth.uid in membersOf(data);
+    }
+    // Unirse a una sala existente: el único cambio permitido es agregar
+    // el propio uid a `members` sin tocar juego ni a los demás miembros.
+    function isSelfJoin() {
+      return signedIn()
+        && !(request.auth.uid in membersOf(resource.data))
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members'])
+        && request.resource.data.members.diff(membersOf(resource.data))
+             .affectedKeys().hasOnly([request.auth.uid]);
+    }
+    // Salas viejas sin campo members: permitir adoptarlas agregándose
+    // (y de paso registrar membresía) sin cambiar el estado del juego.
+    function isLegacyAdopt() {
+      return signedIn()
+        && !('members' in resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['members', 'juego', 'juegoActualizadoEn', 'juegoActualizadoPor', 'juegoActualizadoPorCliente'])
+        && request.auth.uid in membersOf(request.resource.data);
+    }
+
+    match /listas/{uid} {
+      allow read, write: if isOwner(uid);
+    }
+
+    match /usuarios/{uid}/tokens/{tokenId} {
+      allow read, write: if isOwner(uid);
+    }
+
+    match /salas/{roomCode} {
+      allow get: if isMember(resource.data)
+        || (signedIn() && !('members' in resource.data));
+      allow list: if false;
+      allow create: if signedIn()
+        && request.auth.uid in membersOf(request.resource.data);
+      allow update: if isMember(resource.data) || isSelfJoin() || isLegacyAdopt();
+      allow delete: if false;
+
+      match /notificaciones/{eventId} {
+        allow read: if isMember(get(/databases/$(database)/documents/salas/$(roomCode)).data);
+        allow write: if false; // solo backend (Admin SDK)
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

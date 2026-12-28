@@ -1,0 +1,13 @@
+rules_version = '2';
+// Hoy las fotos de evidencia viajan como data URL dentro del estado de
+// Firestore (con límite de peso en el cliente), así que Storage no se usa.
+// Si se migran a Storage, la ruta sugerida es salas/{roomCode}/evidencias/
+// y solo los miembros de la sala podrían leer/escribir. Hasta entonces,
+// todo denegado por defecto.
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

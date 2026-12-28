@@ -1,0 +1,1 @@
+{"dependencies":{"firebase-admin":"^12.7.0","firebase-functions":"^5.1.1"},"description":"Backend de notificaciones push (FCM) de Couple Missions","engines":{"node":"20"},"main":"index.js","name":"couple-missions-functions","private":true,"scripts":{"deploy":"firebase deploy --only functions,firestore:rules","serve":"firebase emulators:start --only functions,firestore"}}
