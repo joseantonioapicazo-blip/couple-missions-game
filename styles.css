@@ -595,3 +595,14 @@ html[data-theme="cyber"] .toast{border:1px solid #00f0ff;border-radius:1px;backg
 @media(prefers-reduced-motion:reduce){
   html[data-theme="cyber"] .view{animation:none}
 }
+
+.presence-panel{margin-top:14px;padding:12px;border:1px solid var(--border,rgba(255,255,255,.18));border-radius:calc(var(--radius) - 2px);background:rgba(0,0,0,.18)}
+.presence-panel h3{margin:0 0 6px}
+.presence-summary{font-weight:600;margin:4px 0 10px}
+.presence-list{list-style:none;margin:0 0 8px;padding:0;display:grid;gap:8px}
+.presence-member{display:flex;align-items:center;gap:10px}
+.presence-photo{width:34px;height:34px;border-radius:50%;object-fit:cover;flex:0 0 auto}
+.presence-initial{display:inline-flex;align-items:center;justify-content:center;background:var(--accent);color:#fff;font-weight:700}
+.presence-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.presence-state{font-size:.9rem;white-space:nowrap}
+.presence-state.online{color:#3ddc84}

@@ -33,31 +33,123 @@
   que la sala funcione hasta probarla con las reglas de abajo.
 - **Sin sesión:** todo funciona en local (`localStorage`), igual que antes,
   con exportar/importar JSON como respaldo.
+- **Sesión persistente (arreglo 2026-12-28):** la persistencia se fija al
+  crear Auth con `initializeAuth` (IndexedDB + respaldo localStorage) y no
+  se vuelve a tocar en cada carga. Antes se llamaba
+  `setPersistence(browserLocalPersistence)` después de `getAuth` en cada
+  arranque. Además, en la PWA instalada se forzaba `signInWithRedirect`:
+  con `authDomain` en `firebaseapp.com` y la app en `github.io`, Chrome
+  particiona el almacenamiento de terceros y el resultado del redirect se
+  pierde (parece que "se cierra sesión al actualizar"). Ahora el popup es
+  la vía principal siempre y el redirect solo es último recurso. Mientras
+  Firebase restaura la sesión, la UI dice "Restaurando sesión…" y no
+  muestra logout ni limpia sala/miembros.
+- **Unirse a la sala (flujo determinista):** normalizar código → registrar
+  SOLO `members` y esperar confirmación → leer el documento → adoptar su
+  estado → escuchar con `onSnapshot`. Antes, un guardado podía escribir
+  `juego+members` en un solo merge como no-miembro; las reglas
+  `isSelfJoin` lo rechazan (`permission-denied`) y la sala quedaba
+  bloqueada. El código de sala local ya no lo sobrescribe el estado remoto.
+- **Presencia:** panel "Estado de la sala" en Ajustes con miembros
+  registrados, heartbeat `members.{uid}.lastSeenAt` cada ~30 s (solo ese
+  campo, con merge; no reescribe el estado ni dispara render completo),
+  online si el heartbeat es de hace <90 s, hora del último snapshot y
+  botón "Comprobar conexión" que lee el documento desde el servidor y
+  dice si ambos están en la misma sala.
 
-## Reglas de Firestore sugeridas
+## Reglas de Firestore (las del repo)
 
-Para que la cuenta personal sea privada y la sala compartida funcione:
+Las reglas vigentes son las de `firestore.rules` en la raíz del repo.
+Hay que **publicarlas en Firebase Console → Firestore → Reglas** (o con
+`firebase deploy --only firestore:rules`) cada vez que cambien; el código
+de la app no las aplica solo.
 
 ```
 rules_version = '2';
+// Reglas de Couple Missions.
+// - listas/{uid}: cuenta personal (compatibilidad con la otra app).
+// - salas/{roomCode}: solo miembros leen/escriben; cada quien solo toca su
+//   propio registro en members (heartbeat lastSeenAt incluido); unirse solo puede agregar
+//   el propio uid a `members` (nada más). Crear la sala exige incluirse.
+// - usuarios/{uid}/tokens: solo el dueño gestiona sus tokens FCM.
+// - notificaciones: las escribe el backend (Admin SDK, salta reglas);
+//   los miembros pueden leer el registro de su sala.
+// Todo lo demás: denegado.
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Cuenta personal: solo el dueño (incluye la otra app que usa listas/)
-    match /listas/{uid} {
-      allow read, write: if request.auth != null && request.auth.uid == uid;
+
+    function signedIn() {
+      return request.auth != null;
     }
-    // Sala compartida: cualquier usuario autenticado que conoce el código.
-    // El código AMOR-XXXXXX es la llave: compártelo solo con tu pareja.
-    match /salas/{code} {
-      allow read, write: if request.auth != null && code.matches('AMOR-[A-Z0-9]{6}');
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+    function membersOf(data) {
+      return data.get('members', {});
+    }
+    function isMember(data) {
+      return signedIn() && request.auth.uid in membersOf(data);
+    }
+    // Unirse a una sala existente: el único cambio permitido es agregar
+    // el propio uid a `members` sin tocar juego ni a los demás miembros.
+    function isSelfJoin() {
+      return signedIn()
+        && !(request.auth.uid in membersOf(resource.data))
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members'])
+        && request.resource.data.members.diff(membersOf(resource.data))
+             .affectedKeys().hasOnly([request.auth.uid]);
+    }
+    // Un miembro solo puede tocar SU propio registro en members (incluido
+    // el heartbeat lastSeenAt); nunca el de su pareja. Escribir `juego`
+    // sin tocar members también pasa (diff vacío).
+    function onlyOwnMemberChanged() {
+      return signedIn()
+        && request.resource.data.get('members', {})
+             .diff(membersOf(resource.data))
+             .affectedKeys().hasOnly([request.auth.uid]);
+    }
+    // Salas viejas sin campo members: permitir adoptarlas agregándose
+    // (y de paso registrar membresía) sin cambiar el estado del juego.
+    function isLegacyAdopt() {
+      return signedIn()
+        && !('members' in resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['members', 'juego', 'juegoActualizadoEn', 'juegoActualizadoPor', 'juegoActualizadoPorCliente'])
+        && request.auth.uid in membersOf(request.resource.data);
+    }
+
+    match /listas/{uid} {
+      allow read, write: if isOwner(uid);
+    }
+
+    match /usuarios/{uid}/tokens/{tokenId} {
+      allow read, write: if isOwner(uid);
+    }
+
+    match /salas/{roomCode} {
+      allow get: if isMember(resource.data)
+        || (signedIn() && !('members' in resource.data));
+      allow list: if false;
+      allow create: if signedIn()
+        && request.auth.uid in membersOf(request.resource.data);
+      allow update: if (isMember(resource.data) && onlyOwnMemberChanged()) || isSelfJoin() || isLegacyAdopt();
+      allow delete: if false;
+
+      match /notificaciones/{eventId} {
+        allow read: if isMember(get(/databases/$(database)/documents/salas/$(roomCode)).data);
+        allow write: if false; // solo backend (Admin SDK)
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }
 ```
 
 Ojo: antes de pegar reglas nuevas, revisa las actuales para no romper la
-otra app que ya usa `listas/`. Si las reglas actuales son más abiertas,
-endurecerlas a lo de arriba es lo recomendable.
+otra app que ya usa `listas/`.
 
 ## Dominio autorizado para Google Sign-In
 

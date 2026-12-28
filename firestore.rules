@@ -1,7 +1,8 @@
 rules_version = '2';
 // Reglas de Couple Missions.
 // - listas/{uid}: cuenta personal (compatibilidad con la otra app).
-// - salas/{roomCode}: solo miembros leen/escriben; unirse solo puede agregar
+// - salas/{roomCode}: solo miembros leen/escriben; cada quien solo toca su
+//   propio registro en members (heartbeat lastSeenAt incluido); unirse solo puede agregar
 //   el propio uid a `members` (nada más). Crear la sala exige incluirse.
 // - usuarios/{uid}/tokens: solo el dueño gestiona sus tokens FCM.
 // - notificaciones: las escribe el backend (Admin SDK, salta reglas);
@@ -31,6 +32,15 @@ service cloud.firestore {
         && request.resource.data.members.diff(membersOf(resource.data))
              .affectedKeys().hasOnly([request.auth.uid]);
     }
+    // Un miembro solo puede tocar SU propio registro en members (incluido
+    // el heartbeat lastSeenAt); nunca el de su pareja. Escribir `juego`
+    // sin tocar members también pasa (diff vacío).
+    function onlyOwnMemberChanged() {
+      return signedIn()
+        && request.resource.data.get('members', {})
+             .diff(membersOf(resource.data))
+             .affectedKeys().hasOnly([request.auth.uid]);
+    }
     // Salas viejas sin campo members: permitir adoptarlas agregándose
     // (y de paso registrar membresía) sin cambiar el estado del juego.
     function isLegacyAdopt() {
@@ -55,7 +65,7 @@ service cloud.firestore {
       allow list: if false;
       allow create: if signedIn()
         && request.auth.uid in membersOf(request.resource.data);
-      allow update: if isMember(resource.data) || isSelfJoin() || isLegacyAdopt();
+      allow update: if (isMember(resource.data) && onlyOwnMemberChanged()) || isSelfJoin() || isLegacyAdopt();
       allow delete: if false;
 
       match /notificaciones/{eventId} {

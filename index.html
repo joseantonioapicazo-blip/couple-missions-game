@@ -141,7 +141,10 @@
     </div>
     <div class="panel" id="accountPanel">
       <h2>☁️ Cuenta y sincronización</h2>
-      <div id="signedOutBox">
+      <div id="authRestoringBox">
+        <p class="muted">🔐 Restaurando tu sesión…</p>
+      </div>
+      <div id="signedOutBox" class="hidden">
         <p class="muted">Entra con Google para ver la misma cuenta y progreso en tu PC y tu teléfono. Sin sesión, la app sigue funcionando solo en este dispositivo.</p>
         <button id="googleSignInBtn" class="btn primary" type="button">🔐 Entrar con Google</button>
       </div>
@@ -163,6 +166,13 @@
         <button id="joinRoomBtn" class="btn small" type="button">Unirme a su sala</button>
       </div>
       <p class="muted">La sala compartida necesita sesión con Google. Si las reglas de Firebase no la permiten, la app te avisa y sigue sincronizando tu cuenta personal.</p>
+      <div id="roomPresence" class="presence-panel" aria-live="polite">
+        <h3>💘 Estado de la sala</h3>
+        <p id="presenceSummary" class="presence-summary">Sin sesión: entra con Google para comprobar la sala.</p>
+        <ul id="presenceList" class="presence-list"></ul>
+        <p class="muted" id="presenceMeta"></p>
+        <button id="checkConnectionBtn" class="btn small" type="button">🔎 Comprobar conexión</button>
+      </div>
       <h3>🔔 Notificaciones</h3>
       <p class="muted" id="notifStatus" role="status">🔔 Activa las notificaciones para enterarte de misiones nuevas aunque la app esté cerrada.</p>
       <button id="enableNotificationsBtn" class="btn small primary" type="button">🔔 Activar notificaciones</button>

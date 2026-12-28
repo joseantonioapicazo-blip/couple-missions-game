@@ -68,3 +68,32 @@ Sin navegador headless disponible en el entorno, la verificación fue:
   siendo exactamente los de la semilla, y las asignaciones viejas por
   nombre se mapean a `me`/`partner` (otros nombres heredados se conservan
   como etiqueta propia del usuario).
+
+## Sesión, presencia y unión a sala (2026-12-28)
+
+- **Sesión al actualizar:** persistencia fijada con `initializeAuth`
+  (IndexedDB + localStorage) antes de cualquier operación; popup de Google
+  como vía principal también en PWA instalada (el redirect perdía la
+  sesión por almacenamiento particionado entre `firebaseapp.com` y
+  `github.io`); estado "Restaurando sesión…" hasta el primer
+  `onAuthStateChanged`, sin mostrar logout ni limpiar sala con null
+  transitorio.
+- **Unión a sala determinista:** registrar solo `members` → confirmar →
+  leer documento → adoptar estado → `onSnapshot`. Se eliminó la carrera
+  que escribía `juego+members` como no-miembro (`permission-denied` por
+  `isSelfJoin`) y dejaba la sala bloqueada; `pushNow` ahora asegura
+  membresía antes de escribir `juego` y no bloquea la sala para siempre.
+  Código normalizado (espacios/minúsculas/sin guion) y unión pendiente si
+  aún no hay sesión (se completa al entrar con Google).
+- **Presencia:** heartbeat `lastSeenAt` cada ~30 s y al volver a primer
+  plano; panel "Estado de la sala" con miembros, online/visto hace X,
+  escucha activa y último snapshot; botón "Comprobar conexión" con
+  lectura desde servidor. Reglas: cada miembro solo toca su propio
+  registro en `members` (hay que republicar `firestore.rules`; el
+  heartbeat también funciona con las reglas anteriores).
+- **Migración de semilla más robusta:** además de la huella exacta, se
+  limpian misiones/recompensas de ejemplo por huella de título (solo
+  activas sin evidencia), lugares semilla por id y horarios seguros de
+  ejemplo, aunque puntos/versión ya difieran; campos heredados de nombre
+  se borran siempre. Progreso real (historial, completadas, evidencia) no
+  se toca.

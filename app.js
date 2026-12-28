@@ -145,6 +145,49 @@ function isUntouchedLegacySeed(state) {
     Array.isArray(state.rewards) && state.rewards.length === 5 &&
     Array.isArray(state.history) && state.history.length === 0;
 }
+/* Huellas de títulos de ejemplo de la semilla vieja (misiones y
+   recompensas). Se limpian aunque el estado ya no coincida con la huella
+   exacta de "semilla intacta" (p. ej. puntos ya en 0 o versión subida),
+   pero solo si siguen sin tocar: misión activa sin evidencia. El progreso
+   real (completadas, con evidencia, historial) nunca se borra. */
+const LEGACY_SEED_MISSION_HASHES = new Set([4277735383, 3063839930, 116403545]);
+const LEGACY_SEED_REWARD_HASHES = new Set([3460828175, 2958427384, 1850545661, 2808866766, 321685615]);
+const LEGACY_SEED_PLACE_IDS = new Set(["place-fundidora", "place-santalucia",
+  "place-macroplaza", "place-barrio", "place-tolteca"]);
+function stripLegacySeedItems(state) {
+  let removed = 0;
+  if (Array.isArray(state.missions)) {
+    const before = state.missions.length;
+    state.missions = state.missions.filter((m) =>
+      !(LEGACY_SEED_MISSION_HASHES.has(legacyHash(m.title)) &&
+        m.status === "active" && !m.evidence));
+    removed += before - state.missions.length;
+  }
+  if (Array.isArray(state.places)) {
+    const before = state.places.length;
+    state.places = state.places.filter((pl) => !LEGACY_SEED_PLACE_IDS.has(pl.id));
+    removed += before - state.places.length;
+  }
+  if (Array.isArray(state.rewards)) {
+    const before = state.rewards.length;
+    state.rewards = state.rewards.filter((r) => !LEGACY_SEED_REWARD_HASHES.has(legacyHash(r.title)));
+    removed += before - state.rewards.length;
+  }
+  if (Array.isArray(state.safeBlocks)) {
+    const before = state.safeBlocks.length;
+    state.safeBlocks = state.safeBlocks.filter((b) => !(
+      (b.label === "Trabajo" && b.start === "07:00" && b.end === "15:00") ||
+      (b.label === "Dormir" && b.start === "23:30" && b.end === "06:30")));
+    removed += before - state.safeBlocks.length;
+  }
+  // Puntos/XP de ejemplo solo se resetean si no hay progreso real detrás.
+  const noRealProgress = (!Array.isArray(state.history) || state.history.length === 0) &&
+    (!Array.isArray(state.missions) || state.missions.length === 0);
+  if (removed > 0 && noRealProgress && state.points === 120 && state.xp === 120) {
+    state.points = 0; state.xp = 0;
+  }
+  return removed;
+}
 function migrateLegacyState(state) {
   if (!state || typeof state !== "object") return state;
   if (isUntouchedLegacySeed(state)) {
@@ -165,11 +208,12 @@ function migrateLegacyState(state) {
       else if (profile.partner && m.assignee === profile.partner) m.assignee = "partner";
     }
   }
-  if (seedProfile) {
-    delete profile.me;
-    delete profile.partner;
-    if (profile.partnerBirthday === "2027-04-01") profile.partnerBirthday = "";
-  }
+  // Los campos heredados de nombre nunca deben mandar sobre la cuenta:
+  // se borran siempre (la identidad sale de Google/miembros de la sala).
+  delete profile.me;
+  delete profile.partner;
+  if (seedProfile && profile.partnerBirthday === "2027-04-01") profile.partnerBirthday = "";
+  stripLegacySeedItems(state);
   state.profile = profile;
   state.version = 3;
   return state;
@@ -296,6 +340,60 @@ function syncDecision(localState, remoteState, localDirty) {
   return localDirty ? "push" : "apply";
 }
 
+/* Normaliza un código de sala pegado/escrito: quita espacios, pasa a
+   mayúsculas y acepta "AMORXXXXXX" sin guion. Devuelve "" si no es válido. */
+function normalizeRoomCode(input) {
+  const compact = String(input || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const m = compact.match(/^AMOR([A-Z0-9]{6})$/);
+  return m ? "AMOR-" + m[1] : "";
+}
+/* Presencia: online si el heartbeat (lastSeenAt) es de hace <90 s. */
+const PRESENCE_ONLINE_MS = 90000;
+function memberPresence(member, now = Date.now()) {
+  const lastSeenAt = Number(member?.lastSeenAt) || 0;
+  const agoMs = lastSeenAt ? Math.max(0, now - lastSeenAt) : null;
+  return { lastSeenAt, agoMs, online: agoMs !== null && agoMs < PRESENCE_ONLINE_MS };
+}
+function formatAgo(agoMs) {
+  if (agoMs === null || agoMs === undefined) return "sin registro de conexión";
+  const sec = Math.round(agoMs / 1000);
+  if (sec < 60) return "hace " + sec + " s";
+  const min = Math.round(sec / 60);
+  if (min < 60) return "hace " + min + " min";
+  const hours = Math.round(min / 60);
+  if (hours < 24) return "hace " + hours + " h";
+  return "hace " + Math.round(hours / 24) + " días";
+}
+/* Resumen comprobable de la sala para el panel de presencia. */
+function presenceSummary(members, myUid, now = Date.now()) {
+  const entries = Object.entries(members || {});
+  const me = myUid ? entries.find(([uid]) => uid === myUid) : null;
+  const partners = entries.filter(([uid]) => uid !== myUid)
+    .sort((a, b) => (Number(a[1]?.joinedAt) || 0) - (Number(b[1]?.joinedAt) || 0));
+  const partner = partners[0] || null;
+  return {
+    memberCount: entries.length,
+    meRegistered: Boolean(me),
+    meOnline: me ? memberPresence(me[1], now).online : false,
+    partnerUid: partner ? partner[0] : "",
+    partnerName: partner ? (firstName(partner[1]?.name) || partner[1]?.email || "Tu pareja") : "",
+    partnerOnline: partner ? memberPresence(partner[1], now).online : false,
+    partnerAgoMs: partner ? memberPresence(partner[1], now).agoMs : null,
+    bothOnline: Boolean(me && partner &&
+      memberPresence(me[1], now).online && memberPresence(partner[1], now).online),
+  };
+}
+/* Miembros sin lastSeenAt: para saber si cambió la identidad (render
+   completo) o solo el heartbeat (solo panel de presencia). */
+function membersIdentity(members) {
+  const out = {};
+  for (const [uid, m] of Object.entries(members || {})) {
+    const { lastSeenAt, ...rest } = m || {};
+    out[uid] = rest;
+  }
+  return out;
+}
+
 const Sync = {
   mode: "local", // local | connecting | saving | cloud | error
   user: null,
@@ -317,6 +415,15 @@ const Sync = {
   memberRegisteredFor: "",
   members: {},
   listenToken: 0,
+  authSettled: false,     // false hasta el primer onAuthStateChanged definitivo
+  intentionalSignOut: false,
+  joining: false,         // unión a sala en curso: no empujar estado aún
+  lastRoomSnapshotAt: null,
+  lastRoomFromCache: false,
+  lastCheckMsg: "",
+  presenceTimer: null,
+  presenceTickTimer: null,
+  pendingJoinCode: "",
   statusMsg: "📴 Sin sesión: modo local en este dispositivo.",
 
   prefs() {
@@ -325,7 +432,10 @@ const Sync = {
   },
   savePrefs() {
     try {
-      localStorage.setItem(SYNC_PREFS_KEY, JSON.stringify({ roomEnabled: this.roomEnabled }));
+      localStorage.setItem(SYNC_PREFS_KEY, JSON.stringify({
+        roomEnabled: this.roomEnabled,
+        pendingJoinCode: this.pendingJoinCode || "",
+      }));
     } catch {}
   },
   setStatus(msg, mode) {
@@ -379,10 +489,15 @@ const Sync = {
   init() {
     if (this.initPromise) return this.initPromise;
     this.roomEnabled = Boolean(this.prefs().roomEnabled);
+    this.pendingJoinCode = normalizeRoomCode(this.prefs().pendingJoinCode || "");
+    if (this.pendingJoinCode) this.roomEnabled = true;
+    this.setStatus("🔐 Restaurando sesión…", "connecting");
+    renderAccount();
     const toggle = $("#roomSyncToggle");
     if (toggle) toggle.checked = this.roomEnabled;
     window.addEventListener("online", () => {
       if (this.user && (this.dirty || this.mode === "error")) this.pushNow(true);
+      this.heartbeat();
     });
     window.addEventListener("offline", () => {
       if (this.user) this.setStatus("📴 Sin internet: los cambios quedan en este dispositivo y se subirán al volver la conexión.", "error");
@@ -390,6 +505,7 @@ const Sync = {
     const flush = () => { if (this.user && this.dirty) this.pushNow(true); };
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") flush();
+      else { this.heartbeat(); renderPresence(); }
     });
     window.addEventListener("pagehide", flush);
     if (!window.FIREBASE_CONFIG?.apiKey) {
@@ -406,8 +522,18 @@ const Sync = {
           import(base + "firebase-firestore.js"),
         ]);
         const app = appMod.initializeApp(window.FIREBASE_CONFIG);
-        const auth = authMod.getAuth(app);
-        try { await authMod.setPersistence(auth, authMod.browserLocalPersistence); } catch {}
+        /* Persistencia ANTES de crear Auth: IndexedDB (la que Firebase usa
+           por defecto) con respaldo localStorage. Antes se llamaba
+           setPersistence(browserLocalPersistence) en cada carga después de
+           getAuth, lo que podía dejar la sesión guardada en un almacén y
+           buscarla en otro al actualizar. initializeAuth fija la cadena de
+           persistencia desde el arranque y no se vuelve a tocar. */
+        let auth;
+        try {
+          auth = authMod.initializeAuth(app, {
+            persistence: [authMod.indexedDBLocalPersistence, authMod.browserLocalPersistence],
+          });
+        } catch { auth = authMod.getAuth(app); }
         let db;
         try {
           // Caché persistente: las escrituras sin internet se encolan en el
@@ -419,12 +545,18 @@ const Sync = {
           });
         } catch { db = dbMod.getFirestore(app); }
         this.fb = { appMod, authMod, dbMod, app, auth, db };
+        // Escuchar ANTES de resolver el redirect: el primer evento de
+        // onAuthStateChanged ya es definitivo (Firebase espera a restaurar
+        // la sesión persistida); hasta entonces la UI dice "Restaurando
+        // sesión…" y no se limpia nada.
+        authMod.onAuthStateChanged(auth, (user) => this.onUser(user));
         try { await authMod.getRedirectResult(auth); }
         catch (e) { this.setStatus(this.errorMsg("No se pudo completar el inicio de sesión con Google", e), "error"); }
-        authMod.onAuthStateChanged(auth, (user) => this.onUser(user));
         return true;
       } catch (e) {
         console.warn("Firebase no cargó", e);
+        this.authSettled = true;
+        renderAccount();
         this.setStatus(this.errorMsg("No se pudo cargar Firebase", e), "error");
         return false;
       }
@@ -441,12 +573,12 @@ const Sync = {
       const provider = new authMod.GoogleAuthProvider();
       provider.setCustomParameters({ prompt: "select_account" });
       this.setStatus("🔐 Abriendo inicio de sesión con Google…", "connecting");
-      const standalone = window.matchMedia("(display-mode: standalone)").matches ||
-        window.navigator.standalone === true;
-      if (standalone) { // en la PWA instalada el popup suele fallar
-        await authMod.signInWithRedirect(auth, provider);
-        return;
-      }
+      /* Popup primero SIEMPRE, también en la PWA instalada: con
+         authDomain en firebaseapp.com y la app en github.io,
+         signInWithRedirect pierde la sesión por el almacenamiento
+         particionado de terceros de Chrome (el resultado del redirect
+         queda en otro origen). El redirect queda solo como último
+         recurso si el popup está bloqueado. */
       try {
         await authMod.signInWithPopup(auth, provider);
       } catch (e) {
@@ -469,6 +601,7 @@ const Sync = {
   },
   async signOut() {
     if (!this.fb) return;
+    this.intentionalSignOut = true;
     if (this.dirty) await this.pushNow(true);
     this.stopListeners();
     await this.fb.authMod.signOut(this.fb.auth);
@@ -479,23 +612,43 @@ const Sync = {
     this.roomCodeListening = "";
     this.memberRegisteredFor = "";
     this.members = {};
+    this.lastRoomSnapshotAt = null;
+    this.stopPresence();
     this.listenToken++;
   },
   onUser(user) {
+    const firstEvent = !this.authSettled;
+    this.authSettled = true;
     const sameUser = Boolean(user && this.user && user.uid === this.user.uid);
     this.user = user;
     if (!sameUser) { this.stopListeners(); this.roomBlocked = false; this.lastPushedJSON = ""; }
     renderAccount();
     renderAll();
     if (!user) {
-      this.setStatus("📴 Sin sesión: modo local en este dispositivo.", "local");
+      // Null definitivo (tras restaurar) o cierre intencional: modo local.
+      // Nunca se borra código de sala ni miembros por un null transitorio:
+      // este evento solo llega cuando Firebase ya resolvió la sesión.
+      this.setStatus(this.intentionalSignOut
+        ? "📴 Sesión cerrada: modo local en este dispositivo."
+        : "📴 Sin sesión: modo local en este dispositivo.", "local");
+      this.intentionalSignOut = false;
+      renderPresence();
       return;
     }
+    this.intentionalSignOut = false;
     if (typeof Notifications !== "undefined") Notifications.refreshToken();
-    if (sameUser && this.unsubPersonal) return; // ya escuchando; no duplicar
+    if (sameUser && this.unsubPersonal) { renderPresence(); return; }
     this.setStatus("☁️ Conectado como " + (user.email || user.displayName || "tu cuenta") + ". Sincronizando…", "connecting");
     this.listenPersonal();
-    if (this.roomEnabled) this.listenRoom();
+    if (this.pendingJoinCode) {
+      const code = this.pendingJoinCode;
+      this.pendingJoinCode = "";
+      this.savePrefs();
+      this.joinRoom(code);
+    } else if (this.roomEnabled) {
+      this.connectRoom(Store.state.profile.roomCode, { adopt: false });
+    }
+    renderPresence();
   },
   personalRef() {
     return this.fb.dbMod.doc(this.fb.db, "listas", this.user.uid);
@@ -545,6 +698,7 @@ const Sync = {
       photoURL: this.user.photoURL || existing.photoURL || "",
       birthday: Store.state.profile.myBirthday || existing.birthday || "",
       joinedAt: Number(existing.joinedAt) || Date.now(),
+      lastSeenAt: Date.now(),
     };
   },
   async registerMember(code, force) {
@@ -562,69 +716,193 @@ const Sync = {
     try { await this.registerMember(Store.state.profile.roomCode, true); }
     catch (e) { console.warn("No se pudo actualizar el miembro de la sala", e); }
   },
-  async listenRoom() {
-    if (!this.user || this.roomBlocked) return;
-    const code = Store.state.profile.roomCode;
-    if (this.unsubRoom && this.roomCodeListening === code) return;
+  /* Flujo determinista de conexión a sala (unirse o reconectar):
+     1) registrar SOLO membresía (members) y esperar confirmación — las
+        reglas isSelfJoin rechazan cualquier otro campo;
+     2) leer el documento una vez: si hay estado y venimos de unirnos,
+        adoptarlo; si no hay estado, sembrar el local;
+     3) escuchar con onSnapshot y arrancar heartbeat de presencia.
+     Nunca se escribe `juego` antes de ser miembro: esa era la carrera que
+     dejaba la sala en permission-denied y bloqueada (roomBlocked). */
+  async connectRoom(code, { adopt = false } = {}) {
+    code = normalizeRoomCode(code) || code;
+    if (!this.user || !this.fb) return false;
+    if (this.joining) return false;
+    if (this.unsubRoom && this.roomCodeListening === code && !adopt) return true;
     const { dbMod } = this.fb;
+    this.joining = true;
+    this.roomBlocked = false;
     if (this.unsubRoom) { this.unsubRoom(); this.unsubRoom = null; }
     const token = ++this.listenToken;
-    this.roomCodeListening = code;
+    this.setStatus("💘 " + (adopt ? "Uniéndote a la sala " : "Conectando con la sala ") + code + "…", "connecting");
+    renderPresence();
     try {
-      // Primero membresía (las reglas exigen ser miembro para leer la sala;
-      // unirse solo puede agregar el propio uid a `members`).
-      await this.registerMember(code);
-    } catch (e) {
-      if (token !== this.listenToken) return;
-      this.roomCodeListening = "";
-      if ((e.code || "").includes("permission-denied")) {
-        this.roomBlocked = true;
-        this.setStatus(this.errorMsg("Las reglas de Firebase no permiten unirte a la sala (salas/" + code + "); tu cuenta personal sí sincroniza", e), "error");
-        toast("⚠️ Sala bloqueada por reglas de Firebase; tu cuenta personal sí sincroniza.");
-        this.listenPersonal();
+      await this.registerMember(code, true); // solo members, confirmado
+      if (token !== this.listenToken || !this.user) return false;
+      const ref = dbMod.doc(this.fb.db, "salas", code);
+      let snap;
+      try { snap = await dbMod.getDocFromServer(ref); }
+      catch { snap = await dbMod.getDoc(ref); }
+      if (token !== this.listenToken || !this.user) return false;
+      this.lastRoomSnapshotAt = Date.now();
+      this.lastRoomFromCache = Boolean(snap.metadata?.fromCache);
+      this.members = snap.exists() ? (snap.data()?.members || {}) : {};
+      const juego = snap.exists() ? snap.data()?.juego : null;
+      this.roomCodeListening = code;
+      this.listenRoomSnapshots(code, token);
+      this.startPresence();
+      const summary = presenceSummary(this.members, this.user.uid);
+      if (juego && adopt) {
+        this.applyRemote(juego);
+        this.setStatus("💘 Te uniste a la sala " + code + ". Miembros: " +
+          Object.values(this.members).map((m) => firstName(m.name) || m.email || "sin nombre").join(" y ") + ".", "cloud");
+        toast("💘 Ya estás en la sala de tu pareja.");
+      } else if (juego) {
+        this.handleRemote(juego, "room");
       } else {
-        this.setStatus(this.errorMsg("No se pudo entrar a la sala compartida", e), "error");
+        // Sala sin estado: o es nueva (tuya) o el código no era el de tu
+        // pareja. Se siembra el estado local y se avisa con claridad.
+        this.dirty = true;
+        await this.pushNow(true);
+        this.setStatus(adopt
+          ? "⚠️ La sala " + code + " estaba vacía: se creó nueva con tu progreso. Si tu pareja ya tenía sala, revisa que el código sea exactamente el suyo."
+          : "💘 Sala compartida lista (" + code + "). Comparte el código con tu pareja.", "cloud");
+        if (adopt) toast("⚠️ Esa sala estaba vacía; revisa el código de tu pareja.");
       }
-      return;
+      if (!summary.partnerUid && !adopt)
+        this.lastCheckMsg = "⏳ Aún eres el único miembro registrado en esta sala.";
+      renderAll();
+      return true;
+    } catch (e) {
+      if (token !== this.listenToken) return false;
+      this.roomCodeListening = "";
+      this.memberRegisteredFor = "";
+      const msg = this.errorMsg("No se pudo unir a la sala " + code, e);
+      this.setStatus(msg, "error");
+      this.lastCheckMsg = msg;
+      toast("⚠️ No se pudo unir a la sala (código: " + (e.code || "error") + ").");
+      renderPresence();
+      return false;
+    } finally {
+      this.joining = false;
+      renderPresence();
     }
-    if (token !== this.listenToken || !this.user) return; // cambió de sala/sesión mientras tanto
-    this.unsubRoom = dbMod.onSnapshot(this.roomRef(), (snap) => {
+  },
+  async joinRoom(codeRaw) {
+    const code = normalizeRoomCode(codeRaw);
+    if (!code) { toast("Código inválido: debe ser AMOR-XXXXXX."); return false; }
+    Store.state.profile.roomCode = code;
+    Store.saveLocal(); // sin Store.save(): nada de empujar estado antes de ser miembro
+    this.roomEnabled = true;
+    this.roomBlocked = false;
+    this.members = {};
+    this.memberRegisteredFor = "";
+    const toggle = $("#roomSyncToggle");
+    if (toggle) toggle.checked = true;
+    if (!this.user) {
+      this.pendingJoinCode = code;
+      this.savePrefs();
+      this.setStatus("💘 Código guardado. Entra con Google y te unirás a la sala " + code + " automáticamente.", "local");
+      toast("💘 Código guardado. Entra con Google para unirte.");
+      renderAll();
+      return false;
+    }
+    this.pendingJoinCode = "";
+    this.savePrefs();
+    renderAll();
+    return this.connectRoom(code, { adopt: true });
+  },
+  listenRoomSnapshots(code, token) {
+    const { dbMod } = this.fb;
+    if (this.unsubRoom) { this.unsubRoom(); this.unsubRoom = null; }
+    this.unsubRoom = dbMod.onSnapshot(dbMod.doc(this.fb.db, "salas", code), (snap) => {
+      if (token !== this.listenToken) return;
+      this.lastRoomSnapshotAt = Date.now();
+      this.lastRoomFromCache = Boolean(snap.metadata?.fromCache);
       const members = snap.exists() ? (snap.data()?.members || {}) : {};
-      if (canonicalJSON(members) !== canonicalJSON(this.members)) {
-        this.members = members;
-        renderAll();
-      }
+      const identityChanged =
+        canonicalJSON(membersIdentity(members)) !== canonicalJSON(membersIdentity(this.members));
+      this.members = members;
+      if (identityChanged) renderAll(); else renderPresence();
       if (snap.metadata.hasPendingWrites) return; // eco propio en curso
       const juego = snap.exists() ? snap.data()?.juego : null;
-      if (!juego) {
-        // Sala nueva (recién creada por la membresía): se siembra con el
-        // estado local; no hay nada ajeno que pisar.
-        this.adoptNextRoomState = false;
-        this.pushNow(true);
-        this.setStatus("💘 Sala compartida lista (" + code + "). Comparte el código con tu pareja.", "cloud");
-        return;
-      }
-      if (this.adoptNextRoomState) {
-        // Recién unido a la sala de tu pareja: su estado manda, aunque el
-        // local parezca más nuevo. Nunca sobrescribir al entrar.
-        this.adoptNextRoomState = false;
-        this.applyRemote(juego);
-        this.setStatus("💘 Te uniste a la sala " + code + ": ya ves el progreso compartido.", "cloud");
-        return;
-      }
+      if (!juego) return; // connectRoom ya sembró o sembrará
       this.handleRemote(juego, "room");
     }, (e) => {
+      if (token !== this.listenToken) return;
       console.warn("Firestore sala", e);
       this.roomCodeListening = "";
-      if ((e.code || "").includes("permission-denied")) {
-        this.roomBlocked = true;
-        this.setStatus(this.errorMsg("Las reglas de Firebase no permiten la sala compartida (salas/" + code + "); tu cuenta personal sí sincroniza", e), "error");
-        toast("⚠️ Sala bloqueada por reglas de Firebase; tu cuenta personal sí sincroniza.");
-        this.listenPersonal();
-      } else {
-        this.setStatus(this.errorMsg("Error en la sala compartida", e), "error");
-      }
+      this.stopPresence();
+      this.setStatus(this.errorMsg("Error en la sala compartida (salas/" + code + ")", e), "error");
+      renderPresence();
     });
+  },
+  /* Compatibilidad: llamadas viejas a listenRoom conectan la sala actual. */
+  async listenRoom() {
+    return this.connectRoom(Store.state.profile.roomCode, { adopt: this.adoptNextRoomState });
+  },
+  /* ---------- Presencia (heartbeat) ---------- */
+  startPresence() {
+    this.stopPresence();
+    this.heartbeat();
+    this.presenceTimer = setInterval(() => this.heartbeat(), 30000);
+    this.presenceTickTimer = setInterval(() => renderPresence(), 15000);
+  },
+  stopPresence() {
+    if (this.presenceTimer) { clearInterval(this.presenceTimer); this.presenceTimer = null; }
+    if (this.presenceTickTimer) { clearInterval(this.presenceTickTimer); this.presenceTickTimer = null; }
+  },
+  async heartbeat() {
+    if (!this.user || !this.fb || !this.roomEnabled || this.joining) return;
+    const code = Store.state.profile.roomCode;
+    if (this.memberRegisteredFor !== code + ":" + this.user.uid) return;
+    if (document.visibilityState === "hidden") return;
+    try {
+      // Solo lastSeenAt propio, con merge: no toca juego ni a la pareja,
+      // no dispara reescritura de estado ni render completo del otro lado.
+      await this.fb.dbMod.setDoc(this.fb.dbMod.doc(this.fb.db, "salas", code), {
+        members: { [this.user.uid]: { lastSeenAt: Date.now() } },
+      }, { merge: true });
+      if (this.members[this.user.uid])
+        this.members[this.user.uid] = { ...this.members[this.user.uid], lastSeenAt: Date.now() };
+      renderPresence();
+    } catch (e) { console.warn("Heartbeat de presencia", e); }
+  },
+  async checkConnection() {
+    if (!this.user) { toast("Primero entra con Google."); return; }
+    if (!this.roomEnabled) { toast("Activa la sala compartida primero."); return; }
+    const code = Store.state.profile.roomCode;
+    const btn = $("#checkConnectionBtn");
+    if (btn) btn.disabled = true;
+    try {
+      if (!this.unsubRoom || this.roomCodeListening !== code) {
+        const ok = await this.connectRoom(code, { adopt: false });
+        if (!ok) return;
+      }
+      const { dbMod } = this.fb;
+      const snap = await dbMod.getDocFromServer(dbMod.doc(this.fb.db, "salas", code));
+      this.lastRoomSnapshotAt = Date.now();
+      this.lastRoomFromCache = false;
+      this.members = snap.exists() ? (snap.data()?.members || {}) : {};
+      await this.heartbeat();
+      const summary = presenceSummary(this.members, this.user.uid);
+      const hora = new Date().toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+      this.lastCheckMsg = !summary.meRegistered
+        ? "⚠️ Comprobado " + hora + ": tu cuenta NO aparece como miembro de la sala " + code + "."
+        : !summary.partnerUid
+          ? "⏳ Comprobado " + hora + ": estás en la sala " + code + ", pero tu pareja aún no se une (eres el único miembro)."
+          : summary.partnerOnline
+            ? "✅ Comprobado " + hora + ": tú y " + summary.partnerName + " están conectados a la misma sala (" + code + ")."
+            : "⚠️ Comprobado " + hora + ": " + summary.partnerName + " sí está en la sala, pero no en línea (visto " + formatAgo(summary.partnerAgoMs) + ").";
+      renderAll();
+      toast(this.lastCheckMsg);
+    } catch (e) {
+      this.lastCheckMsg = this.errorMsg("No se pudo comprobar la conexión con la sala " + code, e);
+      this.setStatus(this.lastCheckMsg, "error");
+      renderPresence();
+    } finally {
+      if (btn) btn.disabled = false;
+    }
   },
   applyRemote(juego) {
     // Conserva fotos locales si la nube las omitió por peso.
@@ -633,6 +911,9 @@ const Sync = {
     for (const h of Store.state.history) if (h.evidence) localEvidence.set("h:" + h.id, h.evidence);
     const next = normalizeState(JSON.parse(JSON.stringify(juego)));
     next.profile.myBirthday = Store.state.profile.myBirthday || "";
+    // El código de sala es de ESTE dispositivo/sesión: el estado remoto no
+    // debe cambiarlo (eso sacaba a cada quien a una sala distinta).
+    if (Store.state.profile.roomCode) next.profile.roomCode = Store.state.profile.roomCode;
     for (const m of next.missions) if (!m.evidence && localEvidence.has("m:" + m.id)) m.evidence = localEvidence.get("m:" + m.id);
     for (const h of next.history) if (!h.evidence && localEvidence.has("h:" + h.id)) h.evidence = localEvidence.get("h:" + h.id);
     this.applyingRemote = true;
@@ -656,10 +937,6 @@ const Sync = {
       }
     }
     this.applyingRemote = false;
-    // Si el código de sala cambió con el estado remoto, re-escuchar.
-    if (this.roomEnabled && this.user && !this.roomBlocked &&
-        this.roomCodeListening && this.roomCodeListening !== Store.state.profile.roomCode)
-      this.listenRoom();
   },
   push() {
     this.dirty = true;
@@ -669,7 +946,7 @@ const Sync = {
     this.pushTimer = setTimeout(() => this.pushNow(false), 600);
   },
   async pushNow(force) {
-    if (!this.user || !this.fb) return;
+    if (!this.user || !this.fb || this.joining) return;
     if (this.pushing) { this.pushQueued = true; return; }
     const { data, canonical, stripped } = this.stateForCloud();
     if (!force && !this.dirty && canonical === this.lastPushedJSON) return;
@@ -678,18 +955,24 @@ const Sync = {
     this.setStatus("⏳ Guardando en tu cuenta…", "saving");
     const { dbMod } = this.fb;
     const useRoom = this.roomEnabled && !this.roomBlocked;
+    if (useRoom && this.memberRegisteredFor !== Store.state.profile.roomCode + ":" + this.user.uid) {
+      /* PRIMERO membresía sola y confirmada; escribir juego+members en un
+         solo merge como no-miembro lo rechazan las reglas isSelfJoin
+         (permission-denied) y la sala quedaba bloqueada. */
+      try {
+        await this.registerMember(Store.state.profile.roomCode, true);
+      } catch (e) {
+        this.dirty = true;
+        this.setStatus(this.errorMsg("No se pudo registrar tu membresía en la sala; tu progreso sigue en este dispositivo", e), "error");
+        return;
+      }
+    }
     const payload = {
       juego: data,
       juegoActualizadoEn: dbMod.serverTimestamp(),
       juegoActualizadoPor: this.user.uid,
       juegoActualizadoPorCliente: CLIENT_ID,
     };
-    if (useRoom && this.memberRegisteredFor !== Store.state.profile.roomCode + ":" + this.user.uid) {
-      // Una sola escritura al documento de sala (con membresía en el mismo
-      // merge si aún no estaba registrada): nada de duplicar estado en
-      // personal + sala, ni reescribir members en cada guardado.
-      payload.members = { [this.user.uid]: this.memberPayload() };
-    }
     try {
       await dbMod.setDoc(useRoom ? this.roomRef() : this.personalRef(), payload, { merge: true });
       if (useRoom) {
@@ -708,9 +991,13 @@ const Sync = {
       this.dirty = true;
       this.pushing = false;
       if (useRoom && (e.code || "").includes("permission-denied")) {
+        // Sin bloqueo permanente: se olvida el registro para reintentar
+        // membresía en el próximo guardado/comprobación.
+        this.memberRegisteredFor = "";
+        this.setStatus(this.errorMsg("Las reglas de Firebase no permitieron escribir la sala; se guardará en tu cuenta personal y se reintentará la sala", e), "error");
         this.roomBlocked = true;
-        this.setStatus(this.errorMsg("Las reglas de Firebase no permiten escribir la sala compartida; se seguirá con tu cuenta personal", e), "error");
         this.pushNow(true); // respaldo: cuenta personal
+        this.roomBlocked = false;
       } else {
         this.setStatus(this.errorMsg("No se pudo subir tu progreso", e), "error");
       }
@@ -732,8 +1019,9 @@ const Sync = {
         : "📴 Sin sesión: modo local en este dispositivo.", "local");
       return;
     }
-    if (enabled) this.listenRoom();
+    if (enabled) this.connectRoom(Store.state.profile.roomCode, { adopt: false });
     else {
+      this.stopPresence();
       if (this.unsubRoom) { this.unsubRoom(); this.unsubRoom = null; }
       this.roomCodeListening = "";
       this.memberRegisteredFor = "";
@@ -972,11 +1260,15 @@ function renderSettings(state) {
   $("#syncStatus").textContent = Sync.statusMsg;
   const toggle = $("#roomSyncToggle");
   if (toggle) toggle.checked = Sync.roomEnabled;
+  renderPresence();
 }
 function renderAccount() {
   const user = Sync.user;
-  $("#signedOutBox").classList.toggle("hidden", Boolean(user));
-  $("#signedInBox").classList.toggle("hidden", !user);
+  const restoring = !Sync.authSettled;
+  const restoringBox = $("#authRestoringBox");
+  if (restoringBox) restoringBox.classList.toggle("hidden", !restoring);
+  $("#signedOutBox").classList.toggle("hidden", restoring || Boolean(user));
+  $("#signedInBox").classList.toggle("hidden", restoring || !user);
   if (user) {
     $("#accountName").textContent = user.displayName || "Tu cuenta";
     $("#accountEmail").textContent = user.email || "";
@@ -984,6 +1276,61 @@ function renderAccount() {
     if (user.photoURL) { photo.src = user.photoURL; photo.classList.remove("hidden"); }
     else photo.classList.add("hidden");
   }
+}
+function renderPresence() {
+  const panel = $("#roomPresence");
+  if (!panel) return;
+  const summaryEl = $("#presenceSummary");
+  const listEl = $("#presenceList");
+  const metaEl = $("#presenceMeta");
+  const btn = $("#checkConnectionBtn");
+  const code = Store.state?.profile?.roomCode || "—";
+  if (btn) btn.disabled = !Sync.user || !Sync.roomEnabled || Sync.joining;
+  if (!Sync.authSettled) {
+    summaryEl.textContent = "🔐 Restaurando sesión…";
+    listEl.innerHTML = ""; metaEl.textContent = "";
+    return;
+  }
+  if (!Sync.user) {
+    summaryEl.textContent = "📴 Sin sesión: entra con Google para comprobar si ambos están en la sala " + code + ".";
+    listEl.innerHTML = ""; metaEl.textContent = Sync.lastCheckMsg || "";
+    return;
+  }
+  if (!Sync.roomEnabled) {
+    summaryEl.textContent = "☁️ Sesión activa (" + (Sync.user.email || "") + "), pero la sala compartida está desactivada. Actívala o únete con el código de tu pareja.";
+    listEl.innerHTML = ""; metaEl.textContent = Sync.lastCheckMsg || "";
+    return;
+  }
+  const now = Date.now();
+  const summary = presenceSummary(Sync.members, Sync.user.uid, now);
+  const listening = Boolean(Sync.unsubRoom && Sync.roomCodeListening === code);
+  summaryEl.textContent = Sync.joining
+    ? "⏳ Conectando con la sala " + code + "…"
+    : summary.bothOnline
+      ? "✅ Tú conectado · ✅ " + summary.partnerName + " conectada/o — ambos en la sala " + code + "."
+      : !summary.partnerUid
+        ? "✅ Tú conectado a la sala " + code + " · ⏳ Esperando a tu pareja: aún no se une a esta sala."
+        : "✅ Tú conectado · ⚠️ " + summary.partnerName + " se unió pero no está en línea (visto " + formatAgo(summary.partnerAgoMs) + ").";
+  const entries = Object.entries(Sync.members)
+    .sort((a, b) => (Number(a[1]?.joinedAt) || 0) - (Number(b[1]?.joinedAt) || 0));
+  listEl.innerHTML = entries.map(([uid, m]) => {
+    const pres = memberPresence(m, now);
+    const isMe = uid === Sync.user.uid;
+    const name = firstName(m.name) || m.email || "Sin nombre";
+    return `<li class="presence-member">
+      ${m.photoURL ? `<img class="presence-photo" src="${esc(m.photoURL)}" alt="">` : `<span class="presence-photo presence-initial">${esc(name.slice(0, 1).toUpperCase())}</span>`}
+      <span class="presence-name">${esc(name)}${isMe ? " (tú)" : ""}</span>
+      <span class="presence-state ${pres.online ? "online" : "offline"}">${pres.online ? "🟢 En línea" : "⚪ Visto " + formatAgo(pres.agoMs)}</span>
+    </li>`;
+  }).join("") || `<li class="muted">Nadie registrado todavía en esta sala.</li>`;
+  const snapHora = Sync.lastRoomSnapshotAt
+    ? new Date(Sync.lastRoomSnapshotAt).toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+    : "—";
+  metaEl.textContent =
+    "Sala " + code + " · Escucha en vivo: " + (listening ? "activa" : "inactiva") +
+    " · Última actualización recibida: " + snapHora +
+    (Sync.lastRoomFromCache ? " (desde caché)" : "") +
+    (Sync.lastCheckMsg ? " · " + Sync.lastCheckMsg : "");
 }
 function renderAll() {
   const state = Store.state;
@@ -1470,23 +1817,14 @@ function wire() {
   $("#roomSyncToggle").addEventListener("change", (e) => Sync.setRoomEnabled(e.target.checked));
   const notifBtn = $("#enableNotificationsBtn");
   if (notifBtn) notifBtn.addEventListener("click", () => Notifications.enable());
-  $("#joinRoomBtn").addEventListener("click", () => {
-    const code = $("#joinRoomInput").value.trim().toUpperCase();
-    if (!/^AMOR-[A-Z0-9]{6}$/.test(code)) { toast("Código inválido: debe ser AMOR-XXXXXX."); return; }
-    Store.state.profile.roomCode = code;
-    Store.saveLocal();
-    Sync.roomBlocked = false;
-    Sync.adoptNextRoomState = true; // adoptar el estado de la sala, no pisarlo
-    Sync.memberRegisteredFor = "";
-    Sync.members = {};
-    if (Sync.unsubRoom) { Sync.unsubRoom(); Sync.unsubRoom = null; }
-    Sync.roomCodeListening = "";
-    renderAll();
-    $("#roomSyncToggle").checked = true;
-    Sync.setRoomEnabled(true);
-    toast(Sync.user ? "💘 Uniéndote a la sala " + code + "…"
-                    : "💘 Código guardado. Entra con Google para unirte a la sala.");
+  $("#joinRoomBtn").addEventListener("click", async () => {
+    const btn = $("#joinRoomBtn");
+    btn.disabled = true;
+    try { await Sync.joinRoom($("#joinRoomInput").value); }
+    finally { btn.disabled = false; }
   });
+  const checkBtn = $("#checkConnectionBtn");
+  if (checkBtn) checkBtn.addEventListener("click", () => Sync.checkConnection());
 
   /* Recompensas */
   $("#newRewardBtn").addEventListener("click", () => $("#rewardDialog").showModal());
@@ -1517,10 +1855,12 @@ function wire() {
     Store.saveLocal(); renderAll(); toast("🔑 Nuevo código de sala.");
     if (Sync.roomEnabled && Sync.user) {
       Sync.roomBlocked = false;
+      Sync.members = {};
+      Sync.memberRegisteredFor = "";
       if (Sync.unsubRoom) { Sync.unsubRoom(); Sync.unsubRoom = null; }
       Sync.roomCodeListening = "";
-      Sync.listenRoom();
-    } else Sync.push();
+      Sync.connectRoom(Store.state.profile.roomCode, { adopt: false });
+    }
   });
   $("#exportBtn").addEventListener("click", () => {
     const blob = new Blob([JSON.stringify(Store.state, null, 2)], { type: "application/json" });
