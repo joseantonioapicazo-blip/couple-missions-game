@@ -1,7 +1,10 @@
 "use strict";
 /* Couple Missions — PWA de misiones para pareja.
-   Capa de datos separada (Store) para poder conectar sincronización real
-   (Firebase/Supabase) sin reescribir la UI. Ver README.md y docs/ONLINE.md. */
+   Mapa real: Leaflet + OpenStreetMap (+ OSRM para rutas por calles y
+   Nominatim para buscar lugares). Cuenta/sincronización: Firebase Auth
+   (Google) + Firestore, reutilizando el proyecto Firebase existente de
+   Antonio (ver firebase-config.js y docs/ONLINE.md). Sin sesión, todo
+   funciona en local con localStorage. */
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -30,17 +33,17 @@ function seedState() {
       { id: uid(), title: "Foto espontánea en el Paseo Santa Lucía", desc: "Caminen por el canal y tómense una foto juntos sin posar demasiado.",
         category: "Foto", difficulty: 1, points: 50, budget: 0, deadline: plusDays(6),
         assignee: "partner", status: "active", source: "manual", placeId: "place-santalucia",
-        route: [{ x: 42, y: 40 }, { x: 52, y: 44 }, { x: 63, y: 42 }], evidence: "", createdAt: Date.now() },
+        route: [{ lat: 25.6694, lng: -100.3096 }, { lat: 25.6725, lng: -100.2970 }, { lat: 25.6768, lng: -100.2855 }], evidence: "", createdAt: Date.now() },
       { id: uid(), title: "Chocolates sorpresa", desc: "Cómprale chocolates y déjalos donde los encuentre al despertar.",
         category: "Compras", difficulty: 1, points: 45, budget: 150, deadline: plusDays(4),
         assignee: "me", status: "active", source: "random", placeId: "", route: [], evidence: "", createdAt: Date.now() },
     ],
     places: [
-      { id: "place-fundidora", name: "Parque Fundidora", note: "Paseo y fotos", x: 63, y: 38, lat: 25.678, lng: -100.284, emoji: "🏭" },
-      { id: "place-santalucia", name: "Paseo Santa Lucía", note: "Caminar junto al canal", x: 52, y: 42, lat: 25.671, lng: -100.294, emoji: "🚤" },
-      { id: "place-macroplaza", name: "Macroplaza", note: "Centro de Monterrey", x: 40, y: 36, lat: 25.669, lng: -100.309, emoji: "🏛️" },
-      { id: "place-barrio", name: "Barrio Antiguo", note: "Cafés y callejones", x: 45, y: 40, lat: 25.665, lng: -100.305, emoji: "☕" },
-      { id: "place-tolteca", name: "Tolteca, Guadalupe", note: "Cerca de casa", x: 82, y: 62, lat: 25.667, lng: -100.239, emoji: "🏠" },
+      { id: "place-fundidora", name: "Parque Fundidora", note: "Paseo y fotos", lat: 25.6785, lng: -100.2837, emoji: "🏭" },
+      { id: "place-santalucia", name: "Paseo Santa Lucía", note: "Caminar junto al canal", lat: 25.6725, lng: -100.2970, emoji: "🚤" },
+      { id: "place-macroplaza", name: "Macroplaza", note: "Centro de Monterrey", lat: 25.6694, lng: -100.3096, emoji: "🏛️" },
+      { id: "place-barrio", name: "Barrio Antiguo", note: "Cafés y callejones", lat: 25.6648, lng: -100.3068, emoji: "☕" },
+      { id: "place-tolteca", name: "Tolteca, Guadalupe", note: "Cerca de casa", lat: 25.6675, lng: -100.2386, emoji: "🏠" },
     ],
     rewards: [
       { id: uid(), title: "🎬 Noche de película elegida por ti", cost: 150 },
@@ -63,32 +66,317 @@ function makeRoomCode() {
   return "AMOR-" + code;
 }
 
+/* ---------- Migración / normalización de datos ---------- */
+const KNOWN_PLACES = {
+  "place-fundidora": { lat: 25.6785, lng: -100.2837 },
+  "place-santalucia": { lat: 25.6725, lng: -100.2970 },
+  "place-macroplaza": { lat: 25.6694, lng: -100.3096 },
+  "place-barrio": { lat: 25.6648, lng: -100.3068 },
+  "place-tolteca": { lat: 25.6675, lng: -100.2386 },
+};
+/* Convierte coordenadas viejas del mapa esquemático (x/y en %) a lat/lng
+   aproximados dentro de Monterrey/Guadalupe, para no perder lugares/rutas. */
+function xyToLatLng(pt) {
+  return {
+    lat: Math.round((25.75 - (Number(pt.y) / 100) * 0.15) * 1e6) / 1e6,
+    lng: Math.round((-100.38 + (Number(pt.x) / 100) * 0.23) * 1e6) / 1e6,
+  };
+}
+function hasLatLng(pt) {
+  return pt && Number.isFinite(Number(pt.lat)) && Number.isFinite(Number(pt.lng)) &&
+    pt.lat !== null && pt.lng !== null && pt.lat !== "" && pt.lng !== "";
+}
+const SEED_ROUTE_XY = JSON.stringify([{ x: 42, y: 40 }, { x: 52, y: 44 }, { x: 63, y: 42 }]);
+function normalizeState(state) {
+  const base = seedState();
+  const s = (state && typeof state === "object") ? state : base;
+  s.profile = Object.assign({}, base.profile, s.profile || {});
+  for (const key of ["missions", "places", "rewards", "history", "safeBlocks"])
+    if (!Array.isArray(s[key])) s[key] = base[key];
+  if (!Number.isFinite(s.points)) s.points = 0;
+  if (!Number.isFinite(s.xp)) s.xp = 0;
+  for (const place of s.places) {
+    if (KNOWN_PLACES[place.id]) Object.assign(place, KNOWN_PLACES[place.id]);
+    else if (!hasLatLng(place) && Number.isFinite(Number(place.x)) && Number.isFinite(Number(place.y)))
+      Object.assign(place, xyToLatLng(place));
+    else if (!hasLatLng(place)) { place.lat = null; place.lng = null; }
+    else { place.lat = Number(place.lat); place.lng = Number(place.lng); }
+  }
+  for (const mission of s.missions) {
+    if (!Array.isArray(mission.route)) mission.route = [];
+    if (JSON.stringify(mission.route) === SEED_ROUTE_XY)
+      mission.route = [{ lat: 25.6694, lng: -100.3096 }, { lat: 25.6725, lng: -100.2970 },
+                       { lat: 25.6768, lng: -100.2855 }];
+    else
+      mission.route = mission.route
+        .map((pt) => hasLatLng(pt) ? { lat: Number(pt.lat), lng: Number(pt.lng) }
+                    : (Number.isFinite(Number(pt?.x)) ? xyToLatLng(pt) : null))
+        .filter(Boolean);
+  }
+  return s;
+}
+
 /* ---------- Capa de datos / sincronización ---------- */
 const STORAGE_KEY = "couple-missions-v1";
+const SYNC_PREFS_KEY = "couple-missions-sync-prefs";
 const Store = {
   state: null,
   load() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      this.state = raw ? JSON.parse(raw) : seedState();
+      this.state = normalizeState(raw ? JSON.parse(raw) : seedState());
     } catch { this.state = seedState(); }
     return this.state;
   },
-  save() {
+  saveLocal() {
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state)); }
-    catch { toast("⚠️ No se pudo guardar (¿foto muy grande?)"); }
-    Sync.push(this.state);
+    catch { toast("⚠️ No se pudo guardar en este dispositivo (¿foto muy grande?)"); }
   },
-  replace(next) { this.state = next; this.save(); },
+  save() { this.saveLocal(); Sync.push(); },
+  replace(next) { this.state = normalizeState(next); this.save(); },
   reset() { this.state = seedState(); this.save(); },
 };
-/* Adaptador de sincronización: hoy es local. Para online real entre dos
-   teléfonos, implementa push/pull contra Firebase o Supabase usando
-   profile.roomCode como sala. Guía paso a paso en docs/ONLINE.md. */
+
+/* Firebase Auth (Google) + Firestore.
+   - Cuenta personal: listas/{uid} campo `juego` (merge; no toca los demás
+     campos que usa la otra app de Antonio en esa colección).
+   - Sala compartida (opcional): salas/{roomCode} campo `juego`. Si las
+     reglas lo impiden (permission-denied), se avisa y se sigue solo con
+     la cuenta personal.
+   Sin sesión, todo queda en local. */
 const Sync = {
-  mode: "local",
-  push(_state) { /* TODO(online): escribir en la sala remota */ },
-  async pull() { return null; /* TODO(online): leer la sala remota */ },
+  mode: "local", // local | connecting | cloud | error
+  user: null,
+  fb: null, // módulos cargados dinámicamente
+  unsubPersonal: null,
+  unsubRoom: null,
+  pushTimer: null,
+  lastPushedJSON: "",
+  applyingRemote: false,
+  roomEnabled: false,
+  roomBlocked: false,
+  statusMsg: "📴 Sin sesión: modo local en este dispositivo.",
+
+  prefs() {
+    try { return JSON.parse(localStorage.getItem(SYNC_PREFS_KEY)) || {}; }
+    catch { return {}; }
+  },
+  savePrefs() {
+    try {
+      localStorage.setItem(SYNC_PREFS_KEY, JSON.stringify({ roomEnabled: this.roomEnabled }));
+    } catch {}
+  },
+  setStatus(msg, mode) {
+    this.statusMsg = msg;
+    if (mode) this.mode = mode;
+    const el = $("#cloudStatus");
+    if (el) el.textContent = msg;
+    const legacy = $("#syncStatus");
+    if (legacy) legacy.textContent = msg;
+  },
+  stateForCloud() {
+    const state = Store.state;
+    let json = JSON.stringify(state);
+    let stripped = false;
+    if (json.length > 900000) { // límite de documento Firestore: 1 MiB
+      const clone = JSON.parse(json);
+      for (const m of clone.missions) if (m.evidence) m.evidence = "";
+      for (const h of clone.history) if (h.evidence) h.evidence = "";
+      json = JSON.stringify(clone);
+      stripped = true;
+    }
+    return { data: JSON.parse(json), json, stripped };
+  },
+  async init() {
+    this.roomEnabled = Boolean(this.prefs().roomEnabled);
+    const toggle = $("#roomSyncToggle");
+    if (toggle) toggle.checked = this.roomEnabled;
+    if (!window.FIREBASE_CONFIG?.apiKey) {
+      this.setStatus("📴 Firebase no configurado: modo local.", "local");
+      return;
+    }
+    try {
+      const base = "https://www.gstatic.com/firebasejs/10.12.5/";
+      const [appMod, authMod, dbMod] = await Promise.all([
+        import(base + "firebase-app.js"),
+        import(base + "firebase-auth.js"),
+        import(base + "firebase-firestore.js"),
+      ]);
+      const app = appMod.initializeApp(window.FIREBASE_CONFIG);
+      const auth = authMod.getAuth(app);
+      const db = dbMod.getFirestore(app);
+      this.fb = { appMod, authMod, dbMod, app, auth, db };
+      try { await authMod.getRedirectResult(auth); } catch (e) { this.authError(e); }
+      authMod.onAuthStateChanged(auth, (user) => this.onUser(user));
+    } catch (e) {
+      console.warn("Firebase no cargó", e);
+      this.setStatus("⚠️ No se pudo cargar Firebase (¿sin internet?). Modo local por ahora.", "error");
+    }
+  },
+  authError(e) {
+    const code = e?.code || "";
+    if (code === "auth/unauthorized-domain")
+      this.setStatus("⚠️ Este dominio no está autorizado en Firebase Auth. Agrégalo en la consola de Firebase → Authentication → Settings → Authorized domains. Mientras tanto, modo local.", "error");
+    else if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request")
+      this.setStatus("Inicio de sesión cancelado. Sigues en modo local.", "local");
+    else
+      this.setStatus("⚠️ No se pudo iniciar sesión (" + (code || "error") + "). Sigues en modo local.", "error");
+  },
+  async signIn() {
+    if (!this.fb) { toast("Firebase aún no carga; revisa tu conexión."); return; }
+    const { authMod, auth } = this.fb;
+    const provider = new authMod.GoogleAuthProvider();
+    this.setStatus("🔐 Abriendo inicio de sesión con Google…", "connecting");
+    try {
+      await authMod.signInWithPopup(auth, provider);
+    } catch (e) {
+      const code = e?.code || "";
+      if (["auth/popup-blocked", "auth/operation-not-supported-in-this-environment",
+           "auth/web-storage-unsupported"].includes(code)) {
+        try { await authMod.signInWithRedirect(auth, provider); }
+        catch (e2) { this.authError(e2); }
+      } else this.authError(e);
+    }
+  },
+  async signOut() {
+    if (!this.fb) return;
+    this.stopListeners();
+    await this.fb.authMod.signOut(this.fb.auth);
+  },
+  stopListeners() {
+    if (this.unsubPersonal) { this.unsubPersonal(); this.unsubPersonal = null; }
+    if (this.unsubRoom) { this.unsubRoom(); this.unsubRoom = null; }
+  },
+  onUser(user) {
+    this.user = user;
+    this.stopListeners();
+    this.roomBlocked = false;
+    renderAccount();
+    if (!user) {
+      this.setStatus("📴 Sin sesión: modo local en este dispositivo.", "local");
+      return;
+    }
+    this.setStatus("☁️ Conectado como " + (user.email || user.displayName || "tu cuenta") + ". Sincronizando…", "connecting");
+    this.listenPersonal();
+    if (this.roomEnabled) this.listenRoom();
+  },
+  personalRef() {
+    return this.fb.dbMod.doc(this.fb.db, "listas", this.user.uid);
+  },
+  roomRef() {
+    return this.fb.dbMod.doc(this.fb.db, "salas", Store.state.profile.roomCode);
+  },
+  listenPersonal() {
+    const { dbMod } = this.fb;
+    if (this.unsubPersonal) this.unsubPersonal();
+    let first = true;
+    this.unsubPersonal = dbMod.onSnapshot(this.personalRef(), (snap) => {
+      const juego = snap.exists() ? snap.data()?.juego : null;
+      if (juego && !(this.roomEnabled && !this.roomBlocked)) {
+        // Con sala compartida activa, la sala manda; la cuenta es respaldo.
+        this.applyRemote(juego);
+        this.setStatus("☁️ Sincronizado con tu cuenta de Google (PC y teléfono ven lo mismo).", "cloud");
+      } else if (!juego && first) {
+        // Primer inicio: subir el estado local a la nube.
+        this.pushNow(true);
+        this.setStatus("☁️ Tu progreso local se subió a tu cuenta de Google.", "cloud");
+      }
+      first = false;
+    }, (e) => {
+      console.warn("Firestore personal", e);
+      this.setStatus("⚠️ No se pudo sincronizar tu cuenta (" + (e.code || "error") + "). Tus datos siguen guardados en este dispositivo.", "error");
+    });
+  },
+  listenRoom() {
+    if (!this.user || this.roomBlocked) return;
+    const { dbMod } = this.fb;
+    if (this.unsubRoom) this.unsubRoom();
+    let first = true;
+    this.unsubRoom = dbMod.onSnapshot(this.roomRef(), (snap) => {
+      const juego = snap.exists() ? snap.data()?.juego : null;
+      if (juego) {
+        this.applyRemote(juego);
+        this.setStatus("💘 Sala compartida activa (" + Store.state.profile.roomCode + "): tú y tu pareja ven lo mismo.", "cloud");
+      } else if (first) {
+        this.pushNow(true);
+        this.setStatus("💘 Sala compartida creada (" + Store.state.profile.roomCode + "). Comparte el código con tu pareja.", "cloud");
+      }
+      first = false;
+    }, (e) => {
+      console.warn("Firestore sala", e);
+      if (e.code === "permission-denied") {
+        this.roomBlocked = true;
+        this.listenPersonal(); // ahora sí aplicar el estado de la cuenta personal
+        this.setStatus("⚠️ Las reglas de Firebase no permiten la sala compartida (salas/{código}). Sigues sincronizando tu cuenta personal; para la sala hay que ajustar las reglas (ver docs/ONLINE.md).", "cloud");
+        toast("⚠️ Sala compartida bloqueada por reglas de Firebase; tu cuenta sí sincroniza.");
+      } else {
+        this.setStatus("⚠️ Error en la sala compartida (" + (e.code || "error") + "). Tu cuenta personal sigue sincronizando.", "cloud");
+      }
+    });
+  },
+  applyRemote(juego) {
+    const json = JSON.stringify(juego);
+    if (json === this.lastPushedJSON || json === JSON.stringify(Store.state)) return;
+    this.applyingRemote = true;
+    Store.state = normalizeState(juego);
+    Store.saveLocal();
+    this.lastPushedJSON = JSON.stringify(Store.state);
+    renderAll();
+    this.applyingRemote = false;
+  },
+  push() {
+    if (!this.user || !this.fb || this.applyingRemote) return;
+    clearTimeout(this.pushTimer);
+    this.pushTimer = setTimeout(() => this.pushNow(false), 800);
+  },
+  async pushNow(force) {
+    if (!this.user || !this.fb) return;
+    const { data, json, stripped } = this.stateForCloud();
+    if (!force && json === this.lastPushedJSON) return;
+    this.lastPushedJSON = json;
+    const { dbMod } = this.fb;
+    const payload = {
+      juego: data,
+      juegoActualizadoEn: dbMod.serverTimestamp(),
+      juegoActualizadoPor: this.user.uid,
+    };
+    try {
+      await dbMod.setDoc(this.personalRef(), payload, { merge: true });
+      if (stripped)
+        this.setStatus("☁️ Sincronizado. Ojo: las fotos de evidencia son muy pesadas para Firestore y no se subieron; quedan en este dispositivo.", "cloud");
+    } catch (e) {
+      console.warn("Firestore push personal", e);
+      this.lastPushedJSON = "";
+      this.setStatus("⚠️ No se pudo subir tu progreso (" + (e.code || "error") + "). Sigue guardado en este dispositivo.", "error");
+      return;
+    }
+    if (this.roomEnabled && !this.roomBlocked) {
+      try {
+        await dbMod.setDoc(this.roomRef(), payload, { merge: true });
+      } catch (e) {
+        if (e.code === "permission-denied") {
+          this.roomBlocked = true;
+          this.setStatus("⚠️ Las reglas de Firebase no permiten escribir la sala compartida. Tu cuenta personal sí está sincronizada (ver docs/ONLINE.md para las reglas).", "cloud");
+        } else console.warn("Firestore push sala", e);
+      }
+    }
+  },
+  setRoomEnabled(enabled) {
+    this.roomEnabled = enabled;
+    this.roomBlocked = false;
+    this.savePrefs();
+    if (!this.user) {
+      this.setStatus(enabled
+        ? "💘 Sala compartida activada: entrará en vigor al iniciar sesión con Google."
+        : "📴 Sin sesión: modo local en este dispositivo.", "local");
+      return;
+    }
+    if (enabled) { this.listenRoom(); } // si la sala ya tiene estado, se adopta; si no, se crea con el local
+    else {
+      if (this.unsubRoom) { this.unsubRoom(); this.unsubRoom = null; }
+      this.setStatus("☁️ Sala compartida desactivada. Solo sincroniza tu cuenta personal.", "cloud");
+    }
+  },
 };
 
 /* ---------- Plantillas de misiones aleatorias ---------- */
@@ -268,8 +556,9 @@ function renderPlaces(state) {
     <h3>${esc(p.emoji || "📍")} ${esc(p.name)}</h3>
     ${p.note ? `<p>${esc(p.note)}</p>` : ""}
     <div class="card-actions">
-      ${p.lat != null ? `<a class="btn small" target="_blank" rel="noopener"
-        href="https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}">🧭 Cómo llegar</a>` : ""}
+      ${hasLatLng(p) ? `<button class="btn small" data-place-focus="${p.id}">🗺️ Ver en mapa</button>
+      <a class="btn small" target="_blank" rel="noopener"
+        href="https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}">🧭 Cómo llegar</a>` : ""}
       <button class="btn small danger" data-place-delete="${p.id}">🗑️ Borrar</button>
     </div></article>`).join("");
 }
@@ -285,9 +574,21 @@ function renderSettings(state) {
   $("#partnerName").value = state.profile.partner;
   $("#partnerBirthday").value = state.profile.partnerBirthday || "";
   $("#roomCode").textContent = state.profile.roomCode;
-  $("#syncStatus").textContent = Sync.mode === "local"
-    ? "📴 Modo local: los datos viven en este teléfono. Exporta/importa para compartir, o conecta un servidor (ver docs/ONLINE.md)."
-    : "☁️ Sincronización activa.";
+  $("#syncStatus").textContent = Sync.statusMsg;
+  const toggle = $("#roomSyncToggle");
+  if (toggle) toggle.checked = Sync.roomEnabled;
+}
+function renderAccount() {
+  const user = Sync.user;
+  $("#signedOutBox").classList.toggle("hidden", Boolean(user));
+  $("#signedInBox").classList.toggle("hidden", !user);
+  if (user) {
+    $("#accountName").textContent = user.displayName || "Tu cuenta";
+    $("#accountEmail").textContent = user.email || "";
+    const photo = $("#accountPhoto");
+    if (user.photoURL) { photo.src = user.photoURL; photo.classList.remove("hidden"); }
+    else photo.classList.add("hidden");
+  }
 }
 function renderAll() {
   const state = Store.state;
@@ -300,43 +601,163 @@ function renderAll() {
   renderSettings(state);
 }
 
-/* ---------- Mapa esquemático (SVG propio, funciona sin internet) ---------- */
-const MAP_W = 400, MAP_H = 520;
+/* ---------- Mapa real: Leaflet + OpenStreetMap ---------- */
+let leafletMap = null;
+let placeLayerGroup = null;
+let routeLayerGroup = null;
+let myLocationMarker = null;
+let searchMarker = null;
+let routeRequestToken = 0;
+const MTY_CENTER = [25.672, -100.28];
+
+function ensureMap() {
+  if (leafletMap) return leafletMap;
+  if (typeof L === "undefined") {
+    $("#mapHint").textContent = "⚠️ El mapa necesita internet para cargar Leaflet/OpenStreetMap.";
+    return null;
+  }
+  leafletMap = L.map("gameMap", { zoomControl: true }).setView(MTY_CENTER, 12);
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>',
+  }).addTo(leafletMap);
+  placeLayerGroup = L.layerGroup().addTo(leafletMap);
+  routeLayerGroup = L.layerGroup().addTo(leafletMap);
+  leafletMap.on("click", (e) => {
+    const state = Store.state;
+    const point = { lat: Math.round(e.latlng.lat * 1e6) / 1e6,
+                    lng: Math.round(e.latlng.lng * 1e6) / 1e6 };
+    if (mapMode === "place") {
+      pendingPlacePoint = point;
+      $("#pfName").value = ""; $("#pfNote").value = "";
+      $("#placeDialog").showModal();
+    } else if (mapMode === "route") {
+      const mission = state.missions.find((m) => m.id === $("#routeMissionSelect").value);
+      if (!mission) { toast("Primero elige una misión activa."); return; }
+      mission.route = mission.route || [];
+      mission.route.push(point);
+      Store.save(); renderMap(state);
+    }
+  });
+  return leafletMap;
+}
+function pinIcon(emoji) {
+  return L.divIcon({
+    className: "cm-pin-wrap",
+    html: `<div class="cm-pin"><span>${esc(emoji || "📍")}</span></div>`,
+    iconSize: [34, 34], iconAnchor: [17, 32], popupAnchor: [0, -30],
+  });
+}
+function routeWaypointIcon(n) {
+  return L.divIcon({
+    className: "cm-pin-wrap",
+    html: `<div class="cm-waypoint">${n}</div>`,
+    iconSize: [26, 26], iconAnchor: [13, 13],
+  });
+}
+async function drawRoute(route) {
+  const token = ++routeRequestToken;
+  routeLayerGroup.clearLayers();
+  const info = $("#routeInfo");
+  if (!route.length) { info.textContent = ""; return; }
+  route.forEach((pt, i) =>
+    L.marker([pt.lat, pt.lng], { icon: routeWaypointIcon(i + 1) }).addTo(routeLayerGroup));
+  if (route.length < 2) { info.textContent = "🧭 Agrega otro punto para trazar la ruta."; return; }
+  const accent = getComputedStyle(document.documentElement).getPropertyValue("--gold").trim() || "#ffd166";
+  const straight = () => {
+    if (token !== routeRequestToken) return;
+    L.polyline(route.map((pt) => [pt.lat, pt.lng]),
+      { color: accent, weight: 4, dashArray: "8 8", opacity: 0.9 }).addTo(routeLayerGroup);
+    info.textContent = "🧭 Ruta en línea recta (no se pudo calcular por calles).";
+  };
+  try {
+    const coords = route.map((pt) => `${pt.lng},${pt.lat}`).join(";");
+    const res = await fetch(
+      `https://router.project-osrm.org/route/v1/driving/${coords}?overview=full&geometries=geojson`);
+    if (!res.ok) throw new Error("osrm " + res.status);
+    const data = await res.json();
+    const found = data.routes?.[0];
+    if (!found?.geometry?.coordinates?.length) throw new Error("sin ruta");
+    if (token !== routeRequestToken) return;
+    L.polyline(found.geometry.coordinates.map(([lng, lat]) => [lat, lng]),
+      { color: accent, weight: 5, opacity: 0.95 }).addTo(routeLayerGroup);
+    const km = (found.distance / 1000).toFixed(1);
+    const min = Math.max(1, Math.round(found.duration / 60));
+    info.textContent = `🧭 Ruta por calles: ${km} km · ~${min} min en auto (OSRM/OpenStreetMap).`;
+  } catch { straight(); }
+}
 function renderMap(state) {
-  const placeLayer = $("#placeLayer");
-  placeLayer.innerHTML = state.places.map((p) => {
-    const cx = (p.x / 100) * MAP_W, cy = (p.y / 100) * MAP_H;
-    return `<g class="pin" data-pin="${p.id}" transform="translate(${cx},${cy})">
-      <circle r="13" cy="-6"></circle>
-      <path d="M-8 2 L0 16 L8 2 Z" fill="var(--accent)"></path>
-      <text y="-1">${esc(p.emoji || "📍")}</text>
-      <text class="pin-label" y="30">${esc(p.name)}</text></g>`;
-  }).join("");
-  const mission = state.missions.find((m) => m.id === $("#routeMissionSelect").value);
-  const route = mission?.route || [];
-  const pts = route.map((pt) => `${(pt.x / 100) * MAP_W},${(pt.y / 100) * MAP_H}`).join(" ");
-  $("#routeLayer").innerHTML =
-    (route.length > 1 ? `<polyline class="route-line" points="${pts}"></polyline>` : "") +
-    route.map((pt, i) => {
-      const cx = (pt.x / 100) * MAP_W, cy = (pt.y / 100) * MAP_H;
-      return `<circle class="route-dot" cx="${cx}" cy="${cy}" r="10"></circle>
-              <text class="route-num" x="${cx}" y="${cy + 3.5}">${i + 1}</text>`;
-    }).join("");
+  const mission = state.missions.find((m) => m.id === $("#routeMissionSelect")?.value);
   const hints = {
-    view: "Toca un pin para ver el lugar. Mapa esquemático, no para navegar.",
-    place: "📍 Toca el mapa donde quieras marcar el lugar de la pareja.",
+    view: "👀 Toca un pin para ver el lugar. Busca lugares o usa tu ubicación.",
+    place: "📍 Toca el mapa en el punto exacto del lugar de la pareja.",
     route: mission ? `🧭 Toca el mapa para agregar puntos a la ruta de “${mission.title}”.`
                     : "🧭 Primero crea o elige una misión activa.",
   };
   $("#mapHint").textContent = hints[mapMode];
+  if (!leafletMap) return; // se inicializa al abrir la vista Mapa
+  placeLayerGroup.clearLayers();
+  for (const place of state.places) {
+    if (!hasLatLng(place)) continue;
+    const marker = L.marker([place.lat, place.lng], { icon: pinIcon(place.emoji) })
+      .bindPopup(`<strong>${esc(place.emoji || "📍")} ${esc(place.name)}</strong>` +
+        (place.note ? `<br>${esc(place.note)}` : "") +
+        `<br><a target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${place.lat},${place.lng}">🧭 Cómo llegar</a>`);
+    marker.addTo(placeLayerGroup);
+  }
+  drawRoute(mission?.route || []);
 }
-function mapPointFromEvent(evt) {
-  const svg = $("#gameMap");
-  const rect = svg.getBoundingClientRect();
-  const x = ((evt.clientX - rect.left) / rect.width) * 100;
-  const y = ((evt.clientY - rect.top) / rect.height) * 100;
-  return { x: Math.round(Math.max(0, Math.min(100, x)) * 10) / 10,
-           y: Math.round(Math.max(0, Math.min(100, y)) * 10) / 10 };
+function focusPlace(place) {
+  switchView("map");
+  const map = ensureMap();
+  if (!map || !hasLatLng(place)) return;
+  setTimeout(() => {
+    map.invalidateSize();
+    map.setView([place.lat, place.lng], Math.max(map.getZoom(), 15));
+    renderMap(Store.state);
+  }, 60);
+}
+async function searchPlaces(query) {
+  const resultsBox = $("#searchResults");
+  resultsBox.innerHTML = `<p class="muted">Buscando “${esc(query)}”…</p>`;
+  try {
+    const url = "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&countrycodes=mx&q=" +
+      encodeURIComponent(query + ", Monterrey, Nuevo León");
+    const res = await fetch(url, { headers: { "Accept": "application/json" } });
+    if (!res.ok) throw new Error("nominatim " + res.status);
+    const results = await res.json();
+    if (!results.length) {
+      resultsBox.innerHTML = `<p class="muted">Sin resultados para “${esc(query)}”. Prueba con otro nombre.</p>`;
+      return;
+    }
+    resultsBox.innerHTML = results.map((r, i) => `<article class="card">
+      <h3>📍 ${esc(r.display_name.split(",").slice(0, 2).join(","))}</h3>
+      <p class="muted">${esc(r.display_name)}</p>
+      <div class="card-actions">
+        <button class="btn small" data-search-focus="${i}">🗺️ Ver</button>
+        <button class="btn small primary" data-search-save="${i}">💘 Guardar como lugar</button>
+      </div></article>`).join("");
+    resultsBox._results = results;
+  } catch {
+    resultsBox.innerHTML = `<p class="muted">⚠️ No se pudo buscar (¿sin internet?).</p>`;
+  }
+}
+function locateMe() {
+  const map = ensureMap();
+  if (!map) return;
+  if (!navigator.geolocation) { toast("Este dispositivo no comparte ubicación."); return; }
+  toast("📍 Buscando tu ubicación…");
+  navigator.geolocation.getCurrentPosition((pos) => {
+    const { latitude: lat, longitude: lng, accuracy } = pos.coords;
+    if (myLocationMarker) myLocationMarker.remove();
+    myLocationMarker = L.layerGroup([
+      L.circle([lat, lng], { radius: accuracy || 30, color: "#00e5ff", weight: 1, fillOpacity: 0.15 }),
+      L.marker([lat, lng], { icon: pinIcon("🧍") }).bindPopup("Estás aquí"),
+    ]).addTo(map);
+    map.setView([lat, lng], Math.max(map.getZoom(), 15));
+    myLocationMarker.eachLayer((l) => { if (l.openPopup) l.openPopup(); });
+  }, () => toast("⚠️ No se pudo obtener tu ubicación. Revisa el permiso del navegador."),
+  { enableHighAccuracy: true, timeout: 10000 });
 }
 
 /* ---------- Acciones de misiones ---------- */
@@ -443,13 +864,17 @@ function switchView(name) {
   $$(".view").forEach((v) => v.classList.toggle("active", v.id === "view-" + name));
   $$(".tab").forEach((t) => t.classList.toggle("active", t.dataset.view === name));
   window.scrollTo({ top: 0, behavior: "smooth" });
+  if (name === "map") {
+    const map = ensureMap();
+    if (map) setTimeout(() => { map.invalidateSize(); renderMap(Store.state); }, 60);
+  }
 }
 
 function wire() {
   $$(".tab").forEach((t) => t.addEventListener("click", () => switchView(t.dataset.view)));
   $$("[data-theme-btn]").forEach((b) => b.addEventListener("click", () => {
     Store.state.profile.theme = b.dataset.themeBtn;
-    Store.save(); renderHeader(Store.state);
+    Store.save(); renderHeader(Store.state); if (leafletMap) renderMap(Store.state);
   }));
   $$("#missionFilters .chip").forEach((c) => c.addEventListener("click", () => {
     missionFilter = c.dataset.filter;
@@ -496,9 +921,12 @@ function wire() {
         Store.save(); renderAll(); toast("🗑️ Misión borrada.");
       }
       if (act === "showroute") {
-        switchView("map");
         $("#routeMissionSelect").value = id;
+        switchView("map");
         renderMap(state);
+        const route = mission?.route || [];
+        if (leafletMap && route.length)
+          leafletMap.fitBounds(route.map((pt) => [pt.lat, pt.lng]), { padding: [30, 30] });
       }
       return;
     }
@@ -528,10 +956,32 @@ function wire() {
       state.safeBlocks = state.safeBlocks.filter((b) => b.id !== safeDel.dataset.safeDelete);
       Store.save(); renderAll(); return;
     }
-    const pin = e.target.closest("[data-pin]");
-    if (pin && mapMode === "view") {
-      const p = placeById(state, pin.dataset.pin);
-      if (p) toast(`${p.emoji || "📍"} ${p.name}${p.note ? " — " + p.note : ""}`);
+    const placeFocus = e.target.closest("[data-place-focus]");
+    if (placeFocus) {
+      const place = placeById(state, placeFocus.dataset.placeFocus);
+      if (place) focusPlace(place);
+      return;
+    }
+    const searchBtn = e.target.closest("[data-search-focus],[data-search-save]");
+    if (searchBtn) {
+      const results = $("#searchResults")._results || [];
+      const idx = Number(searchBtn.dataset.searchFocus ?? searchBtn.dataset.searchSave);
+      const r = results[idx];
+      if (!r) return;
+      const point = { lat: Number(r.lat), lng: Number(r.lon) };
+      const map = ensureMap();
+      if (map) {
+        if (searchMarker) searchMarker.remove();
+        searchMarker = L.marker([point.lat, point.lng], { icon: pinIcon("🔎") })
+          .addTo(map).bindPopup(esc(r.display_name.split(",").slice(0, 2).join(","))).openPopup();
+        map.setView([point.lat, point.lng], 16);
+      }
+      if (searchBtn.dataset.searchSave !== undefined) {
+        pendingPlacePoint = point;
+        $("#pfName").value = r.display_name.split(",")[0];
+        $("#pfNote").value = "";
+        $("#placeDialog").showModal();
+      }
     }
   });
 
@@ -549,26 +999,12 @@ function wire() {
     renderMap(Store.state);
   }));
   $("#routeMissionSelect").addEventListener("change", () => renderMap(Store.state));
-  $("#gameMap").addEventListener("click", (e) => {
-    const state = Store.state;
-    if (mapMode === "place") {
-      pendingPlacePoint = mapPointFromEvent(e);
-      $("#pfName").value = ""; $("#pfNote").value = "";
-      $("#placeDialog").showModal();
-    } else if (mapMode === "route") {
-      const mission = state.missions.find((m) => m.id === $("#routeMissionSelect").value);
-      if (!mission) { toast("Primero elige una misión activa."); return; }
-      mission.route = mission.route || [];
-      mission.route.push(mapPointFromEvent(e));
-      Store.save(); renderMap(state);
-    }
-  });
   $("#placeForm").addEventListener("submit", (e) => {
     e.preventDefault();
     if (!pendingPlacePoint) return;
     Store.state.places.push({
       id: uid(), name: $("#pfName").value.trim(), note: $("#pfNote").value.trim(),
-      x: pendingPlacePoint.x, y: pendingPlacePoint.y, lat: null, lng: null, emoji: "💘",
+      lat: pendingPlacePoint.lat, lng: pendingPlacePoint.lng, emoji: "💘",
     });
     pendingPlacePoint = null;
     Store.save(); renderAll(); toast("📍 Lugar guardado.");
@@ -581,6 +1017,32 @@ function wire() {
   $("#clearRouteBtn").addEventListener("click", () => {
     const mission = Store.state.missions.find((m) => m.id === $("#routeMissionSelect").value);
     if (mission) { mission.route = []; Store.save(); renderMap(Store.state); toast("🧭 Ruta borrada."); }
+  });
+
+  $("#placeSearchForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const q = $("#placeSearchInput").value.trim();
+    if (q) searchPlaces(q);
+  });
+  $("#locateBtn").addEventListener("click", locateMe);
+
+  /* Cuenta Google / sala compartida */
+  $("#googleSignInBtn").addEventListener("click", () => Sync.signIn());
+  $("#googleSignOutBtn").addEventListener("click", async () => {
+    await Sync.signOut();
+    toast("👋 Sesión cerrada. Tus datos quedan en este dispositivo.");
+  });
+  $("#roomSyncToggle").addEventListener("change", (e) => Sync.setRoomEnabled(e.target.checked));
+  $("#joinRoomBtn").addEventListener("click", () => {
+    const code = $("#joinRoomInput").value.trim().toUpperCase();
+    if (!/^AMOR-[A-Z0-9]{6}$/.test(code)) { toast("Código inválido: debe ser AMOR-XXXXXX."); return; }
+    Store.state.profile.roomCode = code;
+    Store.saveLocal();
+    renderSettings(Store.state);
+    $("#roomSyncToggle").checked = true;
+    Sync.setRoomEnabled(true);
+    toast(Sync.user ? "💘 Uniéndote a la sala " + code + "…"
+                    : "💘 Código guardado. Entra con Google para unirte a la sala.");
   });
 
   /* Recompensas */
@@ -609,7 +1071,9 @@ function wire() {
   });
   $("#newRoomBtn").addEventListener("click", () => {
     Store.state.profile.roomCode = makeRoomCode();
-    Store.save(); renderSettings(Store.state); toast("🔑 Nuevo código de sala.");
+    Store.saveLocal(); renderSettings(Store.state); toast("🔑 Nuevo código de sala.");
+    if (Sync.roomEnabled && Sync.user) { Sync.roomBlocked = false; Sync.listenRoom(); }
+    else Sync.push();
   });
   $("#exportBtn").addEventListener("click", () => {
     const blob = new Blob([JSON.stringify(Store.state, null, 2)], { type: "application/json" });
@@ -685,4 +1149,6 @@ if ("serviceWorker" in navigator) {
 Store.load();
 wire();
 renderAll();
+renderAccount();
+Sync.init();
 setInterval(() => renderHeader(Store.state), 60000); // refresca horario seguro

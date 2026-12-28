@@ -4,12 +4,14 @@ Aplicación web móvil instalable (PWA) de **misiones para pareja estilo videoju
 mapa con lugares y rutas, puntos y niveles, recompensas canjeables, evidencia
 con foto, horario seguro y misiones aleatorias. En español, pensada para teléfono.
 
-> ⚠️ **Estado honesto:** hoy funciona **100% en local** en cada teléfono
-> (datos en `localStorage`, con exportación/importación en JSON).
-> La sincronización automática entre los dos teléfonos **todavía no está activa**:
-> falta conectar un backend (Firebase o Supabase). La arquitectura ya está
-> preparada (código de sala + capa `Sync` en `app.js`); la guía está en
-> [`docs/ONLINE.md`](docs/ONLINE.md). No está publicada en ningún servidor todavía.
+> **Estado:** publicada en GitHub Pages:
+> https://joseantonioapicazo-blip.github.io/couple-missions-game/
+> Con **inicio de sesión con Google** (Firebase Auth + Firestore, reutilizando
+> el proyecto Firebase existente) la misma cuenta se ve en PC y teléfono.
+> Sin sesión funciona 100% en local (`localStorage` + exportar/importar JSON).
+> La **sala compartida** con la pareja es opcional y depende de las reglas de
+> Firestore: si las reglas la bloquean, la app avisa y sigue con la cuenta
+> personal. Detalle y reglas sugeridas en [`docs/ONLINE.md`](docs/ONLINE.md).
 
 ## Funciones
 
@@ -24,14 +26,22 @@ con foto, horario seguro y misiones aleatorias. En español, pensada para teléf
   teléfono); tu pareja la **aprueba o rechaza**; al aprobar se suman puntos.
 - ⭐ **Puntos, XP y niveles**, con **recompensas canjeables** e historial
   (incluye las fotos de evidencia).
-- 🗺️ **Mapa** esquemático de Monterrey/Guadalupe (SVG propio, funciona sin
-  internet): marca **lugares de la pareja** tocando el mapa y **traza la ruta**
-  de una misión punto por punto. Cada lugar precargado tiene botón
-  “Cómo llegar” a Google Maps. Es un mapa de juego, no de navegación.
+- 🗺️ **Mapa real** (Leaflet + OpenStreetMap, necesita internet para los
+  tiles): pines de lugares con coordenadas reales, tocar para **agregar
+  lugares**, **trazar la ruta** de una misión con ruta por calles (OSRM, con
+  respaldo en línea recta), **buscador de lugares** (Nominatim), botón de
+  **mi ubicación** (GPS) y “Cómo llegar” a Google Maps con coordenadas.
+  Atribución © OpenStreetMap visible en el mapa.
 - 🛡️ **Horario seguro**: configura días y horas (trabajo, dormir…); en ese
   horario la app **no genera misiones aleatorias** y lo muestra en pantalla.
-- 👥 **Código de sala** para la futura sincronización + **exportar/importar**
-  datos en JSON para compartir el progreso hoy mismo.
+- ☁️ **Entrar con Google**: tu progreso se guarda en Firestore
+  (`listas/{tu-uid}`, campo `juego`, con merge) y se escucha en tiempo real,
+  así PC y teléfono ven lo mismo. Al primer inicio se sube tu progreso local
+  si la nube está vacía.
+- 👥 **Sala compartida** opcional por código `AMOR-XXXXXX`
+  (`salas/{código}`) para jugar con tu pareja en el mismo estado; requiere
+  que las reglas de Firestore lo permitan (ver `docs/ONLINE.md`).
+- ⬇️ **Exportar/importar** datos en JSON como respaldo manual.
 - 📲 **Instalable** como app (manifest + service worker): abre sin internet
   después de la primera carga.
 
@@ -65,33 +75,32 @@ Ya publicada:
   “📲 Instalar” dentro de la app).
 - **iPhone/Safari:** abre la página → Compartir → *Agregar a pantalla de inicio*.
 
-## Publicarla (cuando quieras)
+## Publicarla
 
-Este repo es local; todavía no está en GitHub. Cuando decidas publicarlo:
+Ya está publicada desde el repo `couple-missions-game` en GitHub Pages
+(rama `main`, carpeta raíz). Para actualizar: sube los cambios a `main` y
+Pages se redespliega solo. El service worker usa caché versionada
+(`couple-missions-v2`): al cambiar archivos de la app, sube el número de
+versión en `sw.js` para que los teléfonos tomen la versión nueva.
 
-```bash
-# 1) Crea un repo vacío en GitHub (p. ej. couple-missions-game) y luego:
-git remote add origin https://github.com/<tu-usuario>/couple-missions-game.git
-git push -u origin main
-# 2) En GitHub: Settings → Pages → Branch: main / (root) → Save
-# Queda en https://<tu-usuario>.github.io/couple-missions-game/
-```
+## Sincronización
 
-## Sincronización entre dos teléfonos
-
-Ver [`docs/ONLINE.md`](docs/ONLINE.md): qué falta, opciones (Firebase /
-Supabase), pasos y cuidados de seguridad. **No pegues claves privadas en el
-código**; las claves públicas web de Firebase/Supabase van con reglas de
-seguridad estrictas por sala.
+Ver [`docs/ONLINE.md`](docs/ONLINE.md): cómo quedó Firebase (cuenta personal
++ sala compartida), reglas de Firestore sugeridas, dominio autorizado para
+Google Sign-In y límites (fotos de evidencia vs. tamaño de documento).
+La configuración web de Firebase en `firebase-config.js` es pública por
+diseño; la seguridad la dan Auth + reglas. Nunca subas claves de cuenta de
+servicio (service account).
 
 ## Estructura
 
 ```
-index.html            interfaz (misiones, mapa, premios, pareja)
-styles.css            4 temas con variables CSS
-app.js                lógica + capa de datos (Store) + adaptador Sync
+index.html            interfaz (misiones, mapa, premios, pareja/cuenta)
+styles.css            4 temas con variables CSS + pines del mapa
+app.js                lógica, mapa Leaflet/OSM/OSRM/Nominatim, Firebase Auth+Firestore
+firebase-config.js    configuración web pública del proyecto Firebase existente
 manifest.webmanifest  PWA instalable
-sw.js                 service worker (offline)
+sw.js                 service worker (offline; no cachea tiles ni APIs)
 icons/                icono SVG
-docs/ONLINE.md        guía de sincronización real
+docs/ONLINE.md        sincronización: reglas Firestore y límites
 ```

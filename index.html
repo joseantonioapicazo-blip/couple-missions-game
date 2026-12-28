@@ -9,6 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon.svg">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -64,34 +65,16 @@
     <label class="field">Misión para la ruta
       <select id="routeMissionSelect"></select>
     </label>
+    <form id="placeSearchForm" class="search-row">
+      <input id="placeSearchInput" type="search" placeholder="🔎 Buscar lugar (ej. Parque Fundidora)" autocomplete="off">
+      <button class="btn small primary" type="submit">Buscar</button>
+      <button id="locateBtn" class="btn small" type="button">📍 Mi ubicación</button>
+    </form>
+    <div id="searchResults" class="cards"></div>
     <div class="map-wrap">
-      <svg id="gameMap" viewBox="0 0 400 520" role="img" aria-label="Mapa esquemático de Monterrey y Guadalupe">
-        <defs>
-          <pattern id="grid" width="25" height="25" patternUnits="userSpaceOnUse">
-            <path d="M25 0H0V25" fill="none" class="map-grid-line"/>
-          </pattern>
-        </defs>
-        <rect width="400" height="520" class="map-bg"/>
-        <rect width="400" height="520" fill="url(#grid)"/>
-        <!-- Río Santa Catarina (esquemático) -->
-        <path d="M-10 330 C 80 300, 150 350, 230 325 S 360 300, 410 320" class="map-river"/>
-        <!-- Avenidas esquemáticas -->
-        <path d="M20 520 L120 300 L170 120 L210 -10" class="map-road major"/>
-        <path d="M-10 180 H410" class="map-road"/>
-        <path d="M-10 430 C 120 400, 260 450, 410 410" class="map-road"/>
-        <path d="M300 520 L285 330 L320 150 L350 -10" class="map-road"/>
-        <path d="M60 -10 L90 180 L60 360 L90 520" class="map-road minor"/>
-        <!-- Cerro de la Silla (silueta propia) -->
-        <path d="M250 300 L290 235 L310 262 L335 225 L380 300 Z" class="map-hill"/>
-        <text x="315" y="318" class="map-label small-label">Cerro de la Silla</text>
-        <text x="105" y="150" class="map-label">MONTERREY</text>
-        <text x="285" y="395" class="map-label">GUADALUPE</text>
-        <text x="30" y="80" class="map-label small-label">San Nicolás</text>
-        <text x="150" y="345" class="map-label small-label river-label">Río Santa Catarina</text>
-        <g id="routeLayer"></g>
-        <g id="placeLayer"></g>
-      </svg>
-      <p class="map-hint" id="mapHint">Toca un pin para ver el lugar. Mapa esquemático, no para navegar.</p>
+      <div id="gameMap" role="application" aria-label="Mapa real de Monterrey y Guadalupe"></div>
+      <p class="map-hint" id="mapHint">Toca un pin para ver el lugar.</p>
+      <p class="map-hint" id="routeInfo"></p>
     </div>
     <div class="actions wrap">
       <button id="undoRouteBtn" class="btn small" type="button">↩️ Deshacer punto</button>
@@ -118,12 +101,37 @@
 
   <!-- PAREJA / AJUSTES -->
   <section id="view-settings" class="view">
+    <div class="panel" id="accountPanel">
+      <h2>☁️ Cuenta y sincronización</h2>
+      <div id="signedOutBox">
+        <p class="muted">Entra con Google para ver la misma cuenta y progreso en tu PC y tu teléfono. Sin sesión, la app sigue funcionando solo en este dispositivo.</p>
+        <button id="googleSignInBtn" class="btn primary" type="button">🔐 Entrar con Google</button>
+      </div>
+      <div id="signedInBox" class="hidden">
+        <div class="account-row">
+          <img id="accountPhoto" class="account-photo hidden" alt="Foto de tu cuenta">
+          <div>
+            <strong id="accountName"></strong>
+            <p class="muted" id="accountEmail"></p>
+          </div>
+        </div>
+        <button id="googleSignOutBtn" class="btn small" type="button">Salir</button>
+      </div>
+      <p class="muted" id="cloudStatus" role="status">📴 Sin sesión: modo local en este dispositivo.</p>
+      <label class="check-row"><input id="roomSyncToggle" type="checkbox"> Compartir con mi pareja usando el código de sala</label>
+      <div class="search-row">
+        <input id="joinRoomInput" type="text" placeholder="Código de tu pareja (AMOR-XXXXXX)" autocomplete="off">
+        <button id="joinRoomBtn" class="btn small" type="button">Unirme a su sala</button>
+      </div>
+      <p class="muted">La sala compartida necesita sesión con Google. Si las reglas de Firebase no la permiten, la app te avisa y sigue sincronizando tu cuenta personal.</p>
+    </div>
+
     <div class="panel">
       <h2>👥 Pareja y sala</h2>
       <label class="field">Tu nombre <input id="meName" type="text" autocomplete="name"></label>
       <label class="field">Nombre de tu pareja <input id="partnerName" type="text"></label>
       <label class="field">Cumpleaños de tu pareja <input id="partnerBirthday" type="date"></label>
-      <p class="muted">Código de sala (para la futura sincronización entre dos teléfonos):</p>
+      <p class="muted">Código de sala (compártelo con tu pareja para jugar en la misma sala):</p>
       <div class="room-row">
         <code id="roomCode">—</code>
         <button id="copyRoomBtn" class="btn small" type="button">Copiar</button>
@@ -136,7 +144,7 @@
           <input id="importInput" type="file" accept="application/json" hidden>
         </label>
       </div>
-      <p class="muted">Mientras no haya servidor, exporta el archivo y pásaselo a tu pareja para compartir el progreso. Ver README para activar sincronización real.</p>
+      <p class="muted">Exportar/importar sigue disponible como respaldo manual.</p>
     </div>
 
     <div class="panel">
@@ -241,6 +249,8 @@
 <input id="evidenceInput" type="file" accept="image/*" capture="environment" hidden>
 <div id="toast" class="toast hidden" role="status"></div>
 
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="firebase-config.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
