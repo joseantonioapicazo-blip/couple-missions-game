@@ -215,7 +215,7 @@
 
 <!-- Modal misión -->
 <dialog id="missionDialog">
-  <form id="missionForm" method="dialog">
+  <form id="missionForm">
     <h2 id="missionDialogTitle">Nueva misión</h2>
     <input type="hidden" id="mfId">
     <label class="field">Título <input id="mfTitle" type="text" required placeholder="Ej. Llevarle glorias"></label>
@@ -259,10 +259,11 @@
 
 <!-- Modal lugar -->
 <dialog id="placeDialog">
-  <form id="placeForm" method="dialog">
+  <form id="placeForm">
     <h2>Nuevo lugar</h2>
     <label class="field">Nombre <input id="pfName" type="text" required placeholder="Ej. Nuestro café"></label>
     <label class="field">Nota <input id="pfNote" type="text" placeholder="Aquí fue nuestra primera cita"></label>
+    <input id="pfLat" type="hidden"><input id="pfLng" type="hidden">
     <div class="dialog-actions">
       <button type="button" class="btn ghost" data-close>Cancelar</button>
       <button type="submit" class="btn primary">Guardar lugar</button>
