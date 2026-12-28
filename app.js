@@ -620,8 +620,11 @@ function placeById(state, id) { return state.places.find((p) => p.id === id); }
 
 function renderHeader(state) {
   document.documentElement.dataset.theme = state.profile.theme;
-  $$("[data-theme-btn]").forEach((b) =>
+  $("[data-theme-btn]").forEach((b) =>
     b.classList.toggle("active", b.dataset.themeBtn === state.profile.theme));
+  const themeNames = { vice: "GTA · URBAN LIFE", cyber: "CYBERPUNK", blocks: "MINECRAFT", fantasy: "FANTASÍA" };
+  const themeLabel = $("#themeCurrentLabel");
+  if (themeLabel) themeLabel.textContent = "INTERFAZ ACTUAL: " + (themeNames[state.profile.theme] || "PERSONALIZADA");
   $("#coupleNames").textContent = `${state.profile.me} ♥ ${state.profile.partner}`;
   const info = levelInfo(state.xp);
   $("#levelValue").textContent = info.level;
